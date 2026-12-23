@@ -1,6 +1,10 @@
 import argparse
+import contextlib
 import mimetypes
 import os
+import shlex
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -106,20 +110,65 @@ def parser():
     parser = argparse.ArgumentParser(prog="theatre")
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="serve QML modules and reload events to the dev client")
-    serve.add_argument("--module", type=parse_module, action="append", required=True, metavar="URI=DIR")
-    serve.add_argument("--host", default="10.11.99.2")
-    serve.add_argument("--port", type=int, default=8431)
+    run = commands.add_parser("run", help="serve, and run a binary on the tablet until interrupted")
+    run.add_argument("--binary", type=Path, required=True)
+    run.add_argument("--ssh", default="rm", help="ssh destination of the tablet")
+    run.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="environment for the binary")
+    run.add_argument("--headless", action="store_true", help="run offscreen and leave xochitl running")
+    run.add_argument("app_args", nargs="*", metavar="-- ARG", help="arguments for the binary")
+    for command in serve, run:
+        command.add_argument("--module", type=parse_module, action="append", required=True, metavar="URI=DIR")
+        command.add_argument("--host", default="10.11.99.2")
+        command.add_argument("--port", type=int, default=8431)
     return parser
 
 
-def main():
-    args = parser().parse_args()
+@contextlib.contextmanager
+def tablet(args, url, runner):
+    name = args.binary.name
+    unit = f"theatre-{name}"
+    directory = f"/home/root/theatre/{name}"
+
+    def remote(*command, check=True):
+        return runner(["ssh", args.ssh, shlex.join(command)], check=check)
+
+    if remote("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0:
+        sys.exit(f"{unit} is already active; stop it with: ssh {args.ssh} systemctl stop {unit}")
+    remote("mkdir", "-p", directory)
+    runner(["scp", str(args.binary), f"{args.ssh}:{directory}/{name}"], check=True)
+    command = ["systemd-run", "--collect", f"--unit={unit}", "--property=TimeoutStopSec=10"]
+    command += [f"--setenv=THEATRE_SERVER={url}", "--setenv=QML_DISABLE_DISK_CACHE=1", "--setenv=HOME=/home/root"]
+    command += [f"--setenv={variable}" for variable in args.env]
+    if args.headless:
+        command += ["--setenv=QT_QPA_PLATFORM=offscreen"]
+    else:
+        command += ["--setenv=QT_QPA_PLATFORM=epaper", "--setenv=QT_QUICK_BACKEND=epaper"]
+        command += ["--property=ExecStartPre=/bin/systemctl stop xochitl"]
+        command += ["--property=ExecStopPost=/bin/systemctl start xochitl", "--property=KillMode=control-group"]
+    try:
+        remote(*command, f"{directory}/{name}", *args.app_args)
+        print(f"logs: ssh {args.ssh} journalctl -u {unit} -f", file=sys.stderr)
+        yield
+    finally:
+        remote("systemctl", "stop", unit, check=False)
+
+
+def interrupt(*_):
+    raise KeyboardInterrupt
+
+
+def main(argv=None, runner=subprocess.run):
+    args = parser().parse_args(argv)
+    for number in signal.SIGTERM, signal.SIGHUP:
+        signal.signal(number, interrupt)
     with Server(args.module, (args.host, args.port)) as server:
-        print(f"serving http://{args.host}:{server.server_port}/", file=sys.stderr)
-        try:
-            server.serve_forever(POLL)
-        except KeyboardInterrupt:
-            pass
+        url = f"http://{args.host}:{server.server_port}/"
+        print(f"serving {url}", file=sys.stderr)
+        with tablet(args, url, runner) if args.command == "run" else contextlib.nullcontext():
+            try:
+                server.serve_forever(POLL)
+            except KeyboardInterrupt:
+                pass
 
 
 if __name__ == "__main__":
