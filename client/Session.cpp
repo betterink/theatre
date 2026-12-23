@@ -21,12 +21,12 @@ Session::Session(QQmlApplicationEngine &engine, const QUrl &server, const QStrin
         if (std::exchange(m_state, State::Idle) == State::Stale)
             QMetaObject::invokeMethod(this, &Session::reload, Qt::QueuedConnection);
     });
-    if (QStringList{"http", "https"}.contains(server.scheme())) listen();
 }
 
 Session::~Session() { m_engine.removeUrlInterceptor(this); }
 
 void Session::load(const QString &module, const QString &type) {
+    if (m_module.isEmpty() && m_server.startsWith(QLatin1String("http"))) listen();
     m_module = module;
     m_type = type;
     start();
