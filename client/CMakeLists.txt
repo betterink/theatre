@@ -1,4 +1,4 @@
 add_library(rm-theatre STATIC Session.cpp Session.h)
 add_library(rm::theatre ALIAS rm-theatre)
 target_include_directories(rm-theatre PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(rm-theatre PUBLIC Qt6::Qml)
+target_link_libraries(rm-theatre PUBLIC Qt6::Qml PRIVATE Qt6::Network)

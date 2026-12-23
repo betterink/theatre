@@ -15,12 +15,17 @@ public:
     void load(const QString &module, const QString &type);
     void reload();
 private:
+    // Stale: loading, and a reload is waiting.
+    enum class State { Idle, Loading, Stale };
     QUrl intercept(const QUrl &url, DataType type) override;
+    void start();
+    void listen();
     QQmlApplicationEngine &m_engine;
     const QString m_server;
     QStringList m_roots;
     QString m_module;
     QString m_type;
+    State m_state = State::Idle;
 };
 
 } // namespace theatre
