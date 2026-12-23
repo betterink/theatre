@@ -43,13 +43,16 @@ class ServerTest(unittest.TestCase):
         self.write("outer/App/Main.qml", "outer main")
         self.write("outer/Other.qml", "other")
         self.write("secret.txt", "secret")
+        for name in "Main.qml", "Label.qml", "lower.qml", "util.js", "Notes.txt", "qmldir", "parts/Part.qml":
+            self.write(f"qmlapp/{name}", name)
         (self.root / "app/escape").symlink_to(self.root)
+        (self.root / "qmlapp/escape").symlink_to(self.root)
         self.log = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         args = theatre.parser().parse_args(
-            ["serve", "--host", "127.0.0.1", "--port", "0"]
+            ["serve", "--host", "127.0.0.1", "--port", "0", "--app", str(self.root / "qmlapp")]
             + ["--module", f"Fixture.App={self.root / 'app'}", "--module", f"Fixture={self.root / 'outer'}"]
         )
-        self.server = theatre.Server(args.module, (args.host, args.port), debounce=0.2, keepalive=0.05)
+        self.server = theatre.Server(args.module, (args.host, args.port), args.app, debounce=0.2, keepalive=0.05)
         self.addCleanup(self.server.server_close)
         threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(self.server.shutdown)
@@ -101,6 +104,27 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.get("/Fixture/App/missing/qmldir")[0], 404)
         self.assertEqual(self.get("/Fixture/App/../qmldir")[0], 404)
 
+    def test_serves_app_files_as_is(self):
+        self.assertEqual(self.get("/app/Main.qml"), (200, b"Main.qml"))
+        self.assertEqual(self.get("/app/util.js"), (200, b"util.js"))
+        self.assertEqual(self.get("/app/parts/Part.qml"), (200, b"parts/Part.qml"))
+
+    def test_lists_app_components_in_a_synthesised_qmldir(self):
+        self.assertEqual(self.get("/app/qmldir"), (200, b"Label Label.qml\nMain Main.qml\n"))
+        self.assertEqual(self.get("/app/parts/qmldir"), (200, b"Part Part.qml\n"))
+        self.assertEqual(self.get("/app/missing/qmldir")[0], 404)
+
+    def test_rejects_traversal_out_of_the_app(self):
+        absolute = f"/app/{self.root}/secret.txt"
+        for path in "/app/%2e%2e/secret.txt", "/app/escape/secret.txt", absolute, "/app/../qmldir":
+            with self.subTest(path):
+                self.assertEqual(self.get(path)[0], 404)
+
+    def test_app_edit_reloads(self):
+        stream = self.request("/events")
+        self.write("qmlapp/parts/Part.qml", "edited")
+        self.assertEqual(next_reload(stream), RELOAD_1)
+
     def test_idle_stream_is_uncached_and_pings(self):
         stream = self.request("/events")
         self.assertEqual(stream.getheader("Content-Type"), "text/event-stream")
@@ -142,6 +166,12 @@ class CliTest(unittest.TestCase):
         for module in "Fixture.App=/nonexistent", "Fixture.App=", "Fixture.App":
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 theatre.parser().parse_args(["serve", "--module", module])
+
+    def test_serve_requires_a_module_or_an_existing_app(self):
+        for extra in [], ["--app", "/nonexistent"]:
+            with self.subTest(extra), mock.patch.object(theatre.Server, "serve_forever"):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    theatre.main(["serve", "--host", "127.0.0.1", "--port", "0", *extra])
 
     def test_snapshot_skips_a_symlink_loop(self):
         with tempfile.TemporaryDirectory() as root:
@@ -218,6 +248,14 @@ class RunTest(unittest.TestCase):
                 ["ssh", "tablet", "systemctl stop theatre"],
             ],
         )
+
+    def test_runs_an_app_without_modules(self):
+        argv = ["run", "--binary", str(self.binary), "--app", str(self.root), "--host", "127.0.0.1", "--port", "0"]
+        with mock.patch.object(theatre.Server, "serve_forever", side_effect=KeyboardInterrupt):
+            with contextlib.redirect_stderr(io.StringIO()):
+                theatre.main(argv, self.runner)
+        self.assertRegex(self.calls[3][-1], r"^systemd-run .* /home/root/theatre/example/example$")
+        self.assertEqual(self.calls[-1], ["ssh", "rm", "systemctl stop theatre"])
 
     def test_stops_the_unit_after_an_error_in_the_server_loop(self):
         with self.assertRaises(OSError):

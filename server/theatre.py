@@ -28,19 +28,26 @@ def snapshot(roots):
     return files
 
 
+def app_qmldir(directory):
+    files = sorted(file for file in directory.glob("*.qml") if file.name[0].isupper())
+    return "".join(f"{file.stem} {file.name}\n" for file in files)
+
+
 class Server(ThreadingHTTPServer):
-    def __init__(self, modules, address, debounce=0.2, keepalive=15):
+    def __init__(self, modules, address, app=None, debounce=0.2, keepalive=15):
         super().__init__(address, Handler)
         self.modules = sorted(modules, key=lambda module: len(module[0]), reverse=True)
+        self.app = app
+        self.roots = [root for _, root in self.modules] + ([app] if app else [])
         self.debounce = debounce
         self.keepalive = keepalive
-        self.files = snapshot(root for _, root in self.modules)
+        self.files = snapshot(self.roots)
         self.reload_at = None
         self.reloads = 0
         self.changed = threading.Condition()
 
     def service_actions(self):
-        files = snapshot(root for _, root in self.modules)
+        files = snapshot(self.roots)
         if files != self.files:
             self.files, self.reload_at = files, time.monotonic() + self.debounce
         elif self.reload_at and time.monotonic() >= self.reload_at:
@@ -58,14 +65,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.events()
         for prefix, root in self.server.modules:
             if path.startswith(f"/{prefix}/"):
-                return self.get_module(prefix, root, PurePosixPath(path[len(prefix) + 2 :]))
+                qmldir = f"prefer :/qt/qml/{prefix}/\n"
+                return self.get_file(root, PurePosixPath(path[len(prefix) + 2 :]), lambda _: qmldir)
+        if self.server.app and path.startswith("/app/"):
+            return self.get_file(self.server.app, PurePosixPath(path.removeprefix("/app/")), app_qmldir)
         self.reply(404)
 
-    def get_module(self, prefix, root, relative):
+    def get_file(self, root, relative, qmldir):
         if relative.name == "qmldir":
             directory = (root / relative.parent).resolve()
             if directory.is_relative_to(root) and directory.is_dir():
-                return self.reply(200, f"prefer :/qt/qml/{prefix}/\n".encode())
+                return self.reply(200, qmldir(directory).encode())
         else:
             file = (root / relative).resolve()
             if file.is_relative_to(root) and file.is_file():
@@ -106,6 +116,12 @@ def parse_module(arg):
     return uri.replace(".", "/"), Path(directory).resolve()
 
 
+def parse_app(arg):
+    if not Path(arg).is_dir():
+        raise argparse.ArgumentTypeError(f"expected an existing DIR, got {arg!r}")
+    return Path(arg).resolve()
+
+
 def parser():
     parser = argparse.ArgumentParser(prog="theatre")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -117,7 +133,8 @@ def parser():
     run.add_argument("--headless", action="store_true", help="run offscreen and leave xochitl running")
     run.add_argument("app_args", nargs="*", metavar="-- ARG", help="arguments for the binary")
     for command in serve, run:
-        command.add_argument("--module", type=parse_module, action="append", required=True, metavar="URI=DIR")
+        command.add_argument("--module", type=parse_module, action="append", default=[], metavar="URI=DIR")
+        command.add_argument("--app", type=parse_app, metavar="DIR", help="QML-only app for theatre-host")
         command.add_argument("--host", default="10.11.99.2")
         command.add_argument("--port", type=int, default=8431)
     return parser
@@ -158,10 +175,13 @@ def interrupt(*_):
 
 
 def main(argv=None, runner=subprocess.run):
-    args = parser().parse_args(argv)
+    cli = parser()
+    args = cli.parse_args(argv)
+    if not (args.module or args.app):
+        cli.error("one of --module or --app is required")
     for number in signal.SIGTERM, signal.SIGHUP:
         signal.signal(number, interrupt)
-    with Server(args.module, (args.host, args.port)) as server:
+    with Server(args.module, (args.host, args.port), args.app) as server:
         url = f"http://{args.host}:{server.server_port}/"
         print(f"serving {url}", file=sys.stderr)
         with tablet(args, url, runner) if args.command == "run" else contextlib.nullcontext():

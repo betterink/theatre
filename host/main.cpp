@@ -1,0 +1,17 @@
+#include <QtGui/QGuiApplication>
+#include <QtQml/QQmlApplicationEngine>
+#include "Session.h"
+
+int main(int argc, char **argv) {
+    const QString server = qEnvironmentVariable("THEATRE_SERVER");
+    if (server.isEmpty()) {
+        qCritical("usage: THEATRE_SERVER=http://HOST:PORT/ theatre-host");
+        return 1;
+    }
+    QGuiApplication app(argc, argv);
+    QQmlApplicationEngine engine;
+    engine.setInitialProperties({{"app", QUrl(server).resolved(QUrl("app/Main.qml"))}});
+    theatre::Session session(engine, QUrl(server), {});
+    session.load("Theatre.Host", "Main");
+    return app.exec();
+}
