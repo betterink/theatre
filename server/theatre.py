@@ -2,6 +2,7 @@ import argparse
 import contextlib
 import mimetypes
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -29,7 +30,7 @@ def snapshot(roots):
 
 
 def app_qmldir(directory):
-    files = sorted(file for file in directory.glob("*.qml") if file.name[0].isupper())
+    files = sorted(file for file in directory.glob("*.qml") if re.fullmatch(r"[A-Z]\w*", file.stem, re.ASCII))
     return "".join(f"{file.stem} {file.name}\n" for file in files)
 
 
@@ -179,6 +180,8 @@ def main(argv=None, runner=subprocess.run):
     args = cli.parse_args(argv)
     if not (args.module or args.app):
         cli.error("one of --module or --app is required")
+    if args.app and any(f"{prefix}/".startswith("app/") for prefix, _ in args.module):
+        cli.error("a module under URI app cannot be served together with --app")
     for number in signal.SIGTERM, signal.SIGHUP:
         signal.signal(number, interrupt)
     with Server(args.module, (args.host, args.port), args.app) as server:

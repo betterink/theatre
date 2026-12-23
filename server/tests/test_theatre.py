@@ -43,7 +43,8 @@ class ServerTest(unittest.TestCase):
         self.write("outer/App/Main.qml", "outer main")
         self.write("outer/Other.qml", "other")
         self.write("secret.txt", "secret")
-        for name in "Main.qml", "Label.qml", "lower.qml", "util.js", "Notes.txt", "qmldir", "parts/Part.qml":
+        names = "Main.qml", "Label.qml", "My Copy.qml", "lower.qml", "util.js", "Notes.txt", "qmldir", "parts/Part.qml"
+        for name in names:
             self.write(f"qmlapp/{name}", name)
         (self.root / "app/escape").symlink_to(self.root)
         (self.root / "qmlapp/escape").symlink_to(self.root)
@@ -168,7 +169,8 @@ class CliTest(unittest.TestCase):
                 theatre.parser().parse_args(["serve", "--module", module])
 
     def test_serve_requires_a_module_or_an_existing_app(self):
-        for extra in [], ["--app", "/nonexistent"]:
+        here = str(Path(__file__).parent)
+        for extra in [], ["--app", "/nonexistent"], ["--app", here, "--module", f"app.parts={here}"]:
             with self.subTest(extra), mock.patch.object(theatre.Server, "serve_forever"):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     theatre.main(["serve", "--host", "127.0.0.1", "--port", "0", *extra])
