@@ -1,6 +1,7 @@
 import contextlib
 import http.client
 import io
+import os
 import sys
 import tempfile
 import threading
@@ -134,8 +135,14 @@ class CliTest(unittest.TestCase):
         self.assertEqual((args.host, args.port), ("10.11.99.2", 8431))
 
     def test_serve_rejects_a_missing_module_directory(self):
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            theatre.parser().parse_args(["serve", "--module", "Fixture.App=/nonexistent"])
+        for module in "Fixture.App=/nonexistent", "Fixture.App=", "Fixture.App":
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                theatre.parser().parse_args(["serve", "--module", module])
+
+    def test_snapshot_skips_a_symlink_loop(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.symlink("loop", os.path.join(root, "loop"))
+            self.assertEqual(theatre.snapshot([root]), {})
 
 
 if __name__ == "__main__":

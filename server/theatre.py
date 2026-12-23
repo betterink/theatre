@@ -18,7 +18,7 @@ def snapshot(roots):
             for name in names:
                 try:
                     stat = os.stat(os.path.join(directory, name))
-                except FileNotFoundError:
+                except OSError:
                     continue
                 files[directory, name] = stat.st_mtime_ns, stat.st_size
     return files
@@ -96,8 +96,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def parse_module(arg):
-    uri, separator, directory = arg.partition("=")
-    if not (uri and separator and Path(directory).is_dir()):
+    uri, _, directory = arg.partition("=")
+    if not (uri and directory and Path(directory).is_dir()):
         raise argparse.ArgumentTypeError(f"expected URI=DIR with an existing DIR, got {arg!r}")
     return uri.replace(".", "/"), Path(directory).resolve()
 
