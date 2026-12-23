@@ -126,7 +126,7 @@ def parser():
 @contextlib.contextmanager
 def tablet(args, url, runner):
     name = args.binary.name
-    unit = f"theatre-{name}"
+    unit = "theatre"
     directory = f"/home/root/theatre/{name}"
 
     def remote(*command, check=True):
@@ -145,9 +145,9 @@ def tablet(args, url, runner):
         command += ["--setenv=QT_QPA_PLATFORM=epaper", "--setenv=QT_QUICK_BACKEND=epaper"]
         command += ["--property=ExecStartPre=/bin/systemctl stop xochitl"]
         command += ["--property=ExecStopPost=/bin/systemctl start xochitl", "--property=KillMode=control-group"]
+    remote(*command, f"{directory}/{name}", *args.app_args)
+    print(f"logs: ssh {args.ssh} journalctl -u {unit} -f", file=sys.stderr)
     try:
-        remote(*command, f"{directory}/{name}", *args.app_args)
-        print(f"logs: ssh {args.ssh} journalctl -u {unit} -f", file=sys.stderr)
         yield
     finally:
         remote("systemctl", "stop", unit, check=False)
