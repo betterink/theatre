@@ -6,6 +6,7 @@
 #include <QtCore/QThread>
 #include <QtCore/QUrl>
 #include <QtCore/QVariantMap>
+#include "Screen.h"
 
 class QQmlApplicationEngine;
 
@@ -32,6 +33,7 @@ private:
     const QElapsedTimer m_clock;
     QThread m_thread;
     Sender *m_sender;
+    Screen m_screen;
     QMutex m_mutex;
     QByteArray m_lines;
 };

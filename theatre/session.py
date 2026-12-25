@@ -23,6 +23,9 @@ class Session:
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, mode=0o700)
         (self.folder / "files").mkdir()
+        (self.folder / "screens").mkdir()
+        self.details = details
+        self.screen = 0
         self.token = secrets.token_urlsafe(16)
         self.started = time.monotonic()
         self.hidden = sorted({value.encode() for value in hidden if len(value) >= 6}, key=len, reverse=True)
@@ -53,6 +56,16 @@ class Session:
                 self.events.write(line)
                 self.offsets.append(self.offsets[-1] + len(line))
             self.changed.notify_all()
+
+    def add_screen(self, number, png):
+        (self.folder / "screens" / f"{number}.png").write_bytes(png)
+        self.screen = number
+        self.add({"type": "image", "screen": number, "as": number})
+
+    def status(self):
+        with self.changed:
+            last = len(self.offsets) - 1
+        return {**self.details, "folder": str(self.folder), "last_event": last, "screen": self.screen}
 
     def since(self, number, limit=1000, wait=0):
         """Stored lines after an event number. Waits for one if there is none yet."""

@@ -28,11 +28,15 @@ struct Server {
                 const qsizetype length = data.toLower().indexOf("content-length:") + 15;
                 if (body < 4 || data.size() < body + data.mid(length, data.indexOf('\r', length) - length).toInt())
                     return;
-                target = data.left(data.indexOf(" HTTP"));
-                for (const QByteArray &line : data.mid(body).split('\n'))
-                    if (!line.isEmpty()) events << QJsonDocument::fromJson(line).object();
                 socket->write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
                 socket->disconnectFromHost();
+                target = data.left(data.indexOf(" HTTP"));
+                if (target.contains("/screens/")) {
+                    events << QJsonObject{{"type", "image"}, {"png", data.mid(body + 1, 3) == "PNG"}};
+                    return;
+                }
+                for (const QByteArray &line : data.mid(body).split('\n'))
+                    if (!line.isEmpty()) events << QJsonDocument::fromJson(line).object();
             });
         });
         if (!tcp.listen(QHostAddress::LocalHost)) qFatal() << tcp.errorString();
@@ -78,18 +82,32 @@ int main(int argc, char **argv) {
     engine.loadData("import QtQuick\nimport Theatre\n"
                     "Window { visible: true; Component.onCompleted: Theatre.event('ready', {pages: 2}) }");
     if (!wait("app") || !wait("loaded")) return 1;
-    if (!check("target", server.target == "POST /session/abc/events")) return 1;
+    if (!check("target", server.target.startsWith("POST /session/abc/"))) return 1;
     if (!check("start first", server.events.first()["type"] == "start")) return 1;
     const QJsonObject ready = server.last("app");
     if (!check("app event", ready["name"] == "ready" && ready["data"]["pages"] == 2)) return 1;
 
     auto &window = *qobject_cast<QWindow *>(engine.rootObjects().first());
+    if (!wait("image") || !wait("screen")) return 1;
+    if (!check("first screen", server.last("screen")["screen"] == 1)) return 1;
     pen(window, QEvent::TabletPress, 0.25, 1234);
     if (!wait("input")) return 1;
     const QJsonObject press = server.last("input");
     if (!check("pen", press["input"] == "pen" && press["event"] == QEvent::TabletPress && press["x"] == 10.5
                           && press["pressure"] == 0.25 && press["tiltX"] == 1 && press["time"] == 1234))
         return 1;
+
+    window.setWidth(300);
+    QElapsedTimer held;
+    held.start();
+    while (held.elapsed() < 600)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    if (!check("no screen while the pen is down", server.last("screen")["screen"] == 1)) return 1;
+    pen(window, QEvent::TabletRelease, 0, 1300);
+    held.start();
+    while (server.last("screen")["screen"] != 2 && held.elapsed() < 5000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    if (!check("a screen after the pen lifts", server.last("screen")["screen"] == 2)) return 1;
 
     constexpr int points = 5000;
     QElapsedTimer clock;
@@ -104,6 +122,7 @@ int main(int argc, char **argv) {
     qsizetype costs = 0;
     double before = 0;
     for (const QJsonObject &event : std::as_const(server.events)) {
+        if (event["type"] == "image") continue;
         if (!check("time order", event["t"].toDouble() >= before)) return 1;
         before = event["t"].toDouble();
         costs += event["type"] == "cost";
