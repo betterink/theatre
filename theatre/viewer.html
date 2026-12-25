@@ -94,7 +94,7 @@ async function status() {
   return details;
 }
 function show(line) {
-  if (line.type === "window") status();
+  if (line.type === "window" || line.type === "image") status();
   if (line.type === "image") {
     image.src = `/screens/${line.text.split(" ")[1]}.png`;
     view.hidden = false;

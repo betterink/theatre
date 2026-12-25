@@ -51,6 +51,11 @@ class SessionTest(unittest.TestCase):
         self.assertEqual((event["n"], event["v"], event["deep"]), (1, 1234567, [{"text": "a [hidden]"}]))
         self.assertGreaterEqual(event["at"], 0)
 
+    def test_the_captured_screen_sets_the_size(self):
+        self.session.add({"type": "window", "width": 640, "height": 480})
+        self.session.add({"type": "screen", "screen": 1, "width": 1620, "height": 2160})
+        self.assertEqual(self.session.status()["window"], [1620, 2160])
+
     def test_leaves_out_files_from_outside_the_folder(self):
         (self.root / "private").write_text("private")
         (self.root / "app/link").symlink_to(self.root / "private")

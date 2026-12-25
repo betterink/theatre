@@ -65,7 +65,7 @@ class Session:
                 line = json.dumps(self.clean(numbered), separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
                 self.events.write(line)
                 self.offsets.append(self.offsets[-1] + len(line))
-                if event.get("type") == "window":
+                if event.get("type") in ("window", "screen") and "width" in event:
                     self.window = [event.get("width"), event.get("height")]
             self.changed.notify_all()
 

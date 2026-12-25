@@ -20,7 +20,7 @@ POST /input                     act on the tablet, one JSON object per line:
     {"stroke": [[x, y], ...], "tool": "pen"}
     {"tool": "finger", "phase": "down"|"move"|"up", "x": x, "y": y, "time": ms}
     {"text": "hello"} or {"key": "Enter"}
-Coordinates are window pixels; /status names the window's size.
+Coordinates are the screen's pixels; /status names its size as window.
 since is the n of the last line you have; wait holds the reply up to 30 s until there is more.
 """
 

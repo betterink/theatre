@@ -63,7 +63,9 @@ void Screen::grabChange() {
 void Screen::grab(int number) {
     QImage image = m_window->grabWindow();
     if (image.isNull()) return;
-    m_recorder.record("screen", {{"screen", number}});
+    // On e-paper the image covers the screen, whatever the window's size.
+    const QSizeF size = image.deviceIndependentSize();
+    m_recorder.record("screen", {{"screen", number}, {"width", size.width()}, {"height", size.height()}});
     m_number = number;
     m_sending = true;
     QMetaObject::invokeMethod(
