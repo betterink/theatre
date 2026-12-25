@@ -5,13 +5,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
-from theatre import build, session as sessions
+from theatre import build, pairing, session as sessions
 from theatre.project import expand
 from theatre.server import Server
-from theatre.tablet import ROOT, Tablet, choose, mac_address, ssh_host
+from theatre.tablet import ROOT, USB, Tablet, choose, mac_address, ssh_host
 from theatre.viewer import Viewer
 
 POLL = 0.1
@@ -98,14 +99,25 @@ def run_on_tablet(project, device, binary, connection, headless, variables, outp
                 device.run("rm", "-f", *files, check=False)
 
 
+def run_on_host(host, url, session):
+    pairing.open_app(host, url, session.token if session else "")
+    print("opened on the paired tablet", file=sys.stderr)
+    seen = 0
+    while not host.closed(wait=0.2):
+        seen = session.print_log(seen, wait=1) if session else time.sleep(1)
+    if session:
+        session.print_log(seen, wait=0)
+
+
 def dev(project, args, runner):
     on_tablet = args.on == "tablet"
-    host = args.host or "127.0.0.1"
-    if on_tablet:
+    paired = pairing.paired_host() if on_tablet and project.app and not (args.tablet or args.headless) else None
+    host = args.host or (paired.address if paired else "127.0.0.1")
+    if on_tablet and not paired:
         device = Tablet(choose(args.tablet), runner)
         device.check_free()
         host = args.host or mac_address(ssh_host(device.address))
-    binary = build.build(project, args.on, runner)
+    binary = None if paired else build.build(project, args.on, runner)
     with contextlib.suppress(KeyboardInterrupt), hooks(project, args.on, runner) as variables:
         env = environment(project, args.on, variables)
         session = None if args.no_record else sessions.create(project, args.on, args.headless, binary, env)
@@ -118,7 +130,10 @@ def dev(project, args, runner):
                 if args.open:
                     webbrowser.open(viewer.url)
             connection = {"THEATRE_SERVER": url} | ({"THEATRE_SESSION": session.token} if session else {})
-            if on_tablet:
+            if paired:
+                with contextlib.closing(paired):
+                    run_on_host(paired, url, session)
+            elif on_tablet:
                 run_on_tablet(project, device, binary, connection, args.headless, variables, output)
             else:
                 run_on_mac(project, binary, connection, args.headless, variables, runner, output)
@@ -145,6 +160,23 @@ def deploy(project, args, runner):
     print(f"installed {folder} on {device.address}")
     if not args.no_start:
         launch(project, device)
+
+
+def host(args, runner):
+    """Runs the host with its launcher, which waits for a paired computer."""
+    if args.on == "mac":
+        binary = build.host("mac", runner)
+        with contextlib.suppress(KeyboardInterrupt):
+            runner([str(binary)], check=False, env=os.environ | {"THEATRE_LISTEN": "127.0.0.1"})
+        return
+    device = Tablet(choose(args.tablet), runner)
+    device.check_free()
+    remote = f"{ROOT}/host/theatre-host"
+    device.put(build.host("tablet", runner), remote, "700")
+    if args.wifi:
+        print("anyone on the Wi-Fi network can read the traffic; use a network you trust", file=sys.stderr)
+    device.start(remote, TABLET_ENV | {"THEATRE_LISTEN": "0.0.0.0" if args.wifi else USB})
+    print("the tablet shows a code; run: theatre pair")
 
 
 def launch(project, device):

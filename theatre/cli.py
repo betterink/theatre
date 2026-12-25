@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from theatre import build, dev, project
+from theatre import build, dev, pairing, project
 from theatre.server import Server
 from theatre.tablet import Tablet, choose, destination, save_settings, tablet
 
@@ -50,11 +50,15 @@ def parser():
     commands.add_parser("logs", help="follow the log of the running app")
     connect = commands.add_parser("connect", help="check and remember the tablet's address")
     connect.add_argument("address", help="IP address, IP:PORT, USER@HOST or ssh alias")
+    host = commands.add_parser("host", help="start the app on the tablet that opens QML-only projects")
+    host.add_argument("--wifi", action="store_true", help="accept computers on Wi-Fi, not only over USB")
+    pair = commands.add_parser("pair", help="pair with the theatre host on the tablet")
+    pair.add_argument("address", nargs="?", help="IP or IP:PORT shown on the tablet; default: the USB address")
     for command in start, make, deploy, commands.choices["start"]:
         command.add_argument("--project", default=".", metavar="DIR", help="folder of theatre.toml or below it")
-    for command in start, make:
+    for command in start, make, host:
         command.add_argument("--on", choices=["tablet", "mac"], default="tablet")
-    for name in "dev", "deploy", "start", "stop", "logs":
+    for name in "dev", "deploy", "host", "start", "stop", "logs":
         commands.choices[name].add_argument("--tablet", metavar="ADDRESS", help="default: the remembered tablet")
     start.add_argument("--headless", action="store_true", help="run offscreen and leave the display alone")
     start.add_argument("--no-record", action="store_true", help="do not record input, events and logs")
@@ -103,6 +107,10 @@ def main(argv=None, runner=subprocess.run):
         elif args.command in ("stop", "logs"):
             device = Tablet(choose(args.tablet), runner)
             device.stop() if args.command == "stop" else device.follow()
+        elif args.command == "pair":
+            pairing.pair(args.address)
+        elif args.command == "host":
+            dev.host(args, runner)
         elif args.command == "build":
             print(build.build(project.load(args.project), args.on, runner))
         else:

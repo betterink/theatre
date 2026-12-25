@@ -1,16 +1,20 @@
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
+#include "Launcher.h"
 #include "Session.h"
 
 int main(int argc, char **argv) {
     const QString server = qEnvironmentVariable("THEATRE_SERVER");
     const QString installed = qEnvironmentVariable("THEATRE_APP");
-    if (server.isEmpty() && installed.isEmpty()) {
-        qCritical("usage: THEATRE_SERVER=http://HOST:PORT/ or THEATRE_APP=DIR theatre-host");
-        return 1;
-    }
     QGuiApplication app(argc, argv);
     QQmlApplicationEngine engine;
+    if (server.isEmpty() && installed.isEmpty()) {
+        app.setQuitOnLastWindowClosed(false);
+        Launcher launcher(QHostAddress(qEnvironmentVariable("THEATRE_LISTEN", "10.11.99.1")));
+        engine.setInitialProperties({{"launcher", QVariant::fromValue(&launcher)}});
+        engine.loadFromModule("Theatre.Host", "Launcher");
+        return app.exec();
+    }
     if (server.isEmpty()) {
         engine.setInitialProperties({{"app", QUrl::fromLocalFile(installed + "/Main.qml")}});
         engine.loadFromModule("Theatre.Host", "Main");

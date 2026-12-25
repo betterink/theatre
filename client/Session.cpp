@@ -12,13 +12,12 @@ const QString qmlRoot = QStringLiteral("/qt/qml/");
 constexpr std::chrono::seconds retry(1);
 } // namespace
 
-Session::Session(QQmlApplicationEngine &engine, const QUrl &server, const QStringList &modules)
+Session::Session(QQmlApplicationEngine &engine, const QUrl &server, const QStringList &modules, const QString &session)
     : m_engine(engine), m_server(server.toString() + (server.path().endsWith('/') ? "" : "/")) {
     for (QString module : modules)
         m_roots << qmlRoot + module.replace('.', '/') + '/';
     m_engine.addUrlInterceptor(this);
-    if (const QString token = qEnvironmentVariable("THEATRE_SESSION"); !token.isEmpty())
-        m_recorder.emplace(m_engine, QUrl(m_server + "session/" + token + "/"));
+    if (!session.isEmpty()) m_recorder.emplace(m_engine, QUrl(m_server + "session/" + session + "/"));
     connect(&m_engine, &QQmlApplicationEngine::objectCreated, this, [this] {
         if (std::exchange(m_state, State::Idle) == State::Stale)
             QMetaObject::invokeMethod(this, &Session::reload, Qt::QueuedConnection);
