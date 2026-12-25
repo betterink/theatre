@@ -1,0 +1,8 @@
+name = "example"
+
+[modules]
+Example = "example"
+
+[build]
+target = "example"
+binary = "example/example"
