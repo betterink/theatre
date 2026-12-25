@@ -3,6 +3,9 @@ import QtQuick
 Window {
     id: window
     required property QtObject launcher
+    // The e-paper platform ignores the full-screen request.
+    width: Screen.width
+    height: Screen.height
     visibility: launcher.open ? Window.Hidden : Window.FullScreen
     color: "white"
     Column {

@@ -3,6 +3,9 @@ import QtQuick
 Window {
     id: window
     required property url app
+    // The e-paper platform ignores the full-screen request.
+    width: Screen.width
+    height: Screen.height
     visibility: Window.FullScreen
     Loader {
         id: loader
