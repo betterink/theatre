@@ -113,8 +113,8 @@ class Tablet:
     def stop(self):
         self.run("systemctl", "stop", UNIT, check=False)
 
-    def follow(self):
-        self.runner([*SSH, self.address, FOLLOW], check=False)
+    def follow(self, output=None):
+        self.runner([*SSH, self.address, FOLLOW], check=False, stdout=output, stderr=output)
 
 
 @contextlib.contextmanager

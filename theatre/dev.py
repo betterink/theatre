@@ -7,7 +7,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from theatre import build
+from theatre import build, session as sessions
 from theatre.project import expand
 from theatre.server import Server
 from theatre.tablet import ROOT, Tablet, choose, mac_address, ssh_host
@@ -56,10 +56,10 @@ def environment(project, on, variables):
 
 
 @contextlib.contextmanager
-def serving(project, host, port):
+def serving(project, host, port, session):
     modules = [(uri.replace(".", "/"), folder) for uri, folder in zip(project.modules, project.served())]
     app = project.served()[0] if project.app else None
-    with Server(modules, (host, port), app, quiet=True) as server:
+    with Server(modules, (host, port), app, quiet=True, session=session) as server:
         thread = threading.Thread(target=server.serve_forever, args=(POLL,), daemon=True)
         thread.start()
         try:
@@ -68,27 +68,27 @@ def serving(project, host, port):
             server.shutdown()
 
 
-def run_on_mac(project, binary, url, headless, variables, runner):
+def run_on_mac(project, binary, connection, headless, variables, runner, output):
     with tempfile.TemporaryDirectory() as folder:
         for name, source in project.files.items():
             (Path(folder) / name).symlink_to((project.root / expand(source, variables)).resolve())
-        env = os.environ | {"THEATRE_SERVER": url, "QML_DISABLE_DISK_CACHE": "1", "QT_FORCE_STDERR_LOGGING": "1"}
+        env = os.environ | connection | {"QML_DISABLE_DISK_CACHE": "1", "QT_FORCE_STDERR_LOGGING": "1"}
         env |= {"QT_QPA_PLATFORM": "offscreen"} if headless else {}
         env |= environment(project, "mac", variables)
         args = [expand(arg, variables) for arg in project.args]
-        runner([str(binary), *args], check=False, cwd=folder, env=env)
+        runner([str(binary), *args], check=False, cwd=folder, env=env, stdout=output, stderr=output)
 
 
-def run_on_tablet(project, device, binary, url, headless, variables):
+def run_on_tablet(project, device, binary, connection, headless, variables, output):
     folder = f"{ROOT}/{project.name}"
     files = {f"{folder}/{name}": project.root / expand(source, variables) for name, source in project.files.items()}
     device.put(binary, f"{folder}/{binary.name}", "700")
     try:
         for remote, source in files.items():
             device.put(source, remote)
-        env = {"THEATRE_SERVER": url} | ({} if headless else TABLET_ENV) | environment(project, "tablet", variables)
+        env = connection | ({} if headless else TABLET_ENV) | environment(project, "tablet", variables)
         device.start(f"{folder}/{binary.name}", env, [expand(arg, variables) for arg in project.args], headless)
-        device.follow()
+        device.follow(output)
     finally:
         with uninterrupted():
             device.stop()
@@ -105,12 +105,26 @@ def dev(project, args, runner):
         host = args.host or mac_address(ssh_host(device.address))
     binary = build.build(project, args.on, runner)
     with contextlib.suppress(KeyboardInterrupt), hooks(project, args.on, runner) as variables:
-        with serving(project, host, args.port) as url:
+        env = environment(project, args.on, variables)
+        session = None if args.no_record else sessions.create(project, args.on, args.headless, binary, env)
+        with serving(project, host, args.port, session) as url, output_of(session) as output:
             print(f"{project.name}: serving {url}, Ctrl-C to stop", file=sys.stderr)
+            if session:
+                print(f"recording to {session.folder}", file=sys.stderr)
+            connection = {"THEATRE_SERVER": url} | ({"THEATRE_SESSION": session.token} if session else {})
             if on_tablet:
-                run_on_tablet(project, device, binary, url, args.headless, variables)
+                run_on_tablet(project, device, binary, connection, args.headless, variables, output)
             else:
-                run_on_mac(project, binary, url, args.headless, variables, runner)
+                run_on_mac(project, binary, connection, args.headless, variables, runner, output)
+
+
+@contextlib.contextmanager
+def output_of(session):
+    if not session:
+        yield None
+        return
+    with contextlib.closing(session), session.output() as output:
+        yield output
 
 
 def deploy(project, args, runner):

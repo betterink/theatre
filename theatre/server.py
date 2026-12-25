@@ -1,3 +1,5 @@
+import hmac
+import json
 import mimetypes
 import os
 import re
@@ -7,6 +9,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
+
+LARGEST_POST = 64 * 1024 * 1024
 
 
 def snapshot(roots):
@@ -28,7 +32,7 @@ def app_qmldir(directory):
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, modules, address, app=None, debounce=0.2, keepalive=15, quiet=False):
+    def __init__(self, modules, address, app=None, debounce=0.2, keepalive=15, quiet=False, session=None):
         super().__init__(address, Handler)
         self.modules = sorted(modules, key=lambda module: len(module[0]), reverse=True)
         self.app = app
@@ -36,11 +40,17 @@ class Server(ThreadingHTTPServer):
         self.debounce = debounce
         self.keepalive = keepalive
         self.quiet = quiet
+        self.session = session
         self.files = snapshot(self.roots)
         self.reload_at = None
         self.boot = time.time_ns()
         self.reloads = 0
         self.changed = threading.Condition()
+        self.keep_version()
+
+    def keep_version(self):
+        if self.session:
+            self.session.keep_version(self.reloads, self.roots)
 
     def service_actions(self):
         files = snapshot(self.roots)
@@ -50,6 +60,7 @@ class Server(ThreadingHTTPServer):
             self.reload_at = None
             with self.changed:
                 self.reloads += 1
+                self.keep_version()
                 print(f"reload {self.reloads}", file=sys.stderr)
                 self.changed.notify_all()
 
@@ -66,6 +77,28 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.app and path.startswith("/app/"):
             return self.get_file(self.server.app, PurePosixPath(path.removeprefix("/app/")), app_qmldir)
         self.reply(404)
+
+    def do_POST(self):
+        name = self.session_path()
+        size = int(self.headers.get("Content-Length") or 0)
+        if name != "events" or size > LARGEST_POST:
+            self.close_connection = True
+            return self.reply(404 if name != "events" else 413)
+        try:
+            events = [json.loads(line) for line in self.rfile.read(size).splitlines()]
+            if not all(isinstance(event, dict) for event in events):
+                raise ValueError
+        except ValueError:
+            return self.reply(400)
+        self.server.session.add(*events)
+        self.reply(204)
+
+    def session_path(self):
+        """What follows /session/<token>/, if the token is this session's."""
+        _, _, path = self.path.partition("/session/")
+        token, _, name = path.partition("/")
+        session = self.server.session
+        return name if session and hmac.compare_digest(token.encode(), session.token.encode()) else None
 
     def get_file(self, root, relative, qmldir):
         if relative.name == "qmldir":
