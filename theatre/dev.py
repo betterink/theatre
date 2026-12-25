@@ -5,12 +5,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import webbrowser
 from pathlib import Path
 
 from theatre import build, session as sessions
 from theatre.project import expand
 from theatre.server import Server
 from theatre.tablet import ROOT, Tablet, choose, mac_address, ssh_host
+from theatre.viewer import Viewer
 
 POLL = 0.1
 # Pen input, and no xovi in the app.
@@ -110,7 +112,11 @@ def dev(project, args, runner):
         with serving(project, host, args.port, session) as url, output_of(session) as output:
             print(f"{project.name}: serving {url}, Ctrl-C to stop", file=sys.stderr)
             if session:
-                print(f"recording to {session.folder}", file=sys.stderr)
+                viewer = Viewer(session, args.viewer_port)
+                threading.Thread(target=viewer.serve_forever, daemon=True).start()
+                print(f"viewer {viewer.url}, recording to {session.folder}", file=sys.stderr)
+                if args.open:
+                    webbrowser.open(viewer.url)
             connection = {"THEATRE_SERVER": url} | ({"THEATRE_SESSION": session.token} if session else {})
             if on_tablet:
                 run_on_tablet(project, device, binary, connection, args.headless, variables, output)

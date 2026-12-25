@@ -41,6 +41,7 @@ class ProjectCase(unittest.TestCase):
         self.enterContext(mock.patch.object(tablet, "ssh_host", return_value="127.0.0.1"))
         self.enterContext(mock.patch.object(dev, "ssh_host", return_value="127.0.0.1"))
         self.enterContext(mock.patch.dict(os.environ))
+        self.browser = self.enterContext(mock.patch("webbrowser.open"))
         os.environ.pop("THEATRE_TABLET", None)
         (self.root / "ui").mkdir()
         self.remote = []
@@ -113,6 +114,13 @@ class DevTest(ProjectCase):
         removed = "rm -f /home/root/theatre/notes/connection.json"
         self.assertEqual(commands[4:], [tablet.FOLLOW, "systemctl stop theatre", removed])
         self.assertEqual((self.root / "after").read_text(), "pat\n")
+
+    def test_opens_a_browser_only_when_asked(self):
+        self.configure(NATIVE_PROJECT)
+        self.dev()
+        self.browser.assert_not_called()
+        self.dev("--open")
+        self.browser.assert_called_once()
 
     def test_headless_leaves_the_display_alone(self):
         self.configure(NATIVE_PROJECT)
