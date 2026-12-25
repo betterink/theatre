@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from theatre import build, project
 from theatre.server import Server
 from theatre.tablet import tablet
 
@@ -39,6 +40,9 @@ def parser():
         command.add_argument("--app", type=parse_app, metavar="DIR", help="QML-only app for theatre-host")
         command.add_argument("--host", default="10.11.99.2")
         command.add_argument("--port", type=int, default=8431)
+    make = commands.add_parser("build", help="build this project")
+    make.add_argument("--project", default=".", metavar="DIR", help="folder of theatre.toml or below it")
+    make.add_argument("--on", choices=["tablet", "mac"], default="tablet")
     return parser
 
 
@@ -49,6 +53,8 @@ def interrupt(*_):
 def main(argv=None, runner=subprocess.run):
     cli = parser()
     args = cli.parse_args(argv)
+    if args.command == "build":
+        return print(build.build(project.load(args.project), args.on, runner))
     if not (args.module or args.app):
         cli.error("one of --module or --app is required")
     if args.app and any(f"{prefix}/".startswith("app/") for prefix, _ in args.module):
