@@ -41,8 +41,8 @@ bool shows(const QQmlApplicationEngine &engine, const QString &expected) {
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir server;
-    for (const QString &file :
-         QStringList{"Fixture/App/Main.qml", "Fixture/App/screens/Screen.qml", "Fixture/Other/Badge.qml"})
+    for (const QString &file : QStringList{"Fixture/App/Main.qml", "Fixture/App/screens/Screen.qml",
+                                           "Fixture/App/Theme.qml", "Fixture/Other/Badge.qml"})
         copy(FIXTURE_DIR "/" + file, server.filePath(file), "compiled", "served");
     write(server.filePath("Fixture/App/qmldir"), "prefer :/qt/qml/Fixture/App/\n");
     write(server.filePath("Fixture/App/screens/qmldir"), "prefer :/qt/qml/Fixture/App/\n");
@@ -53,12 +53,14 @@ int main(int argc, char **argv) {
     engine.setInitialProperties({{"counter", QVariant::fromValue(&counter)}});
     theatre::Session session(engine, QUrl::fromLocalFile(server.path()), {"Fixture.App"});
     session.load("Fixture.App", "Main");
-    if (!shows(engine, "main:served screen:served count:0 badge:compiled")) return 1;
+    if (!shows(engine, "main:served screen:served count:0 badge:compiled theme:served")) return 1;
 
     counter.increment();
     const QString screen = server.filePath("Fixture/App/screens/Screen.qml");
+    const QString theme = server.filePath("Fixture/App/Theme.qml");
     copy(screen, screen, "served", "edited");
+    copy(theme, theme, "served", "edited");
     session.reload();
-    if (!shows(engine, "main:served screen:edited count:1 badge:compiled")) return 1;
+    if (!shows(engine, "main:served screen:edited count:1 badge:compiled theme:edited")) return 1;
     return 0;
 }
