@@ -57,6 +57,7 @@ def parser():
     for name in "dev", "deploy", "start", "stop", "logs":
         commands.choices[name].add_argument("--tablet", metavar="ADDRESS", help="default: the remembered tablet")
     start.add_argument("--headless", action="store_true", help="run offscreen and leave the display alone")
+    start.add_argument("--no-record", action="store_true", help="do not record input, events and logs")
     start.add_argument("--host", help="address of this computer that the tablet can reach; found by default")
     start.add_argument("--port", type=int, default=8431)
     return parser

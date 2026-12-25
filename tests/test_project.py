@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from theatre import build, cli, dev, project, tablet
+from theatre import build, cli, dev, project, session, tablet
 
 NATIVE_PROJECT = """
 name = "notes"
@@ -36,7 +36,8 @@ ONLY = "tablet"
 class ProjectCase(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.enterContext(mock.patch.object(tablet, "HOME", self.root / "home"))
+        for module in session, tablet:
+            self.enterContext(mock.patch.object(module, "HOME", self.root / "home"))
         self.enterContext(mock.patch.object(tablet, "ssh_host", return_value="127.0.0.1"))
         self.enterContext(mock.patch.object(dev, "ssh_host", return_value="127.0.0.1"))
         self.enterContext(mock.patch.dict(os.environ))
