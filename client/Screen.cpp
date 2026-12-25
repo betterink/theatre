@@ -61,7 +61,8 @@ void Screen::grabChange() {
 }
 
 void Screen::grab(int number) {
-    QImage image = m_window->grabWindow();
+    // A shared image would cut the app off from the panel.
+    QImage image = m_window->grabWindow().copy();
     if (image.isNull()) return;
     // On e-paper the image covers the screen, whatever the window's size.
     const QSizeF size = image.deviceIndependentSize();
