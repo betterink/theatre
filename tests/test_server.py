@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import theatre
+from theatre import cli, server
 
 RELOAD_1 = b"event: reload\nid: boot.1\ndata: 1\n"
 RELOAD_2 = b"event: reload\nid: boot.2\ndata: 2\n"
@@ -49,11 +49,11 @@ class ServerTest(unittest.TestCase):
         (self.root / "app/escape").symlink_to(self.root)
         (self.root / "qmlapp/escape").symlink_to(self.root)
         self.log = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
-        args = theatre.parser().parse_args(
+        args = cli.parser().parse_args(
             ["serve", "--host", "127.0.0.1", "--port", "0", "--app", str(self.root / "qmlapp")]
             + ["--module", f"Fixture.App={self.root / 'app'}", "--module", f"Fixture={self.root / 'outer'}"]
         )
-        self.server = theatre.Server(args.module, (args.host, args.port), args.app, debounce=0.2, keepalive=0.05)
+        self.server = server.Server(args.module, (args.host, args.port), args.app, debounce=0.2, keepalive=0.05)
         self.server.boot = "boot"
         self.addCleanup(self.server.server_close)
         threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
@@ -171,31 +171,40 @@ class ServerTest(unittest.TestCase):
 
 class CliTest(unittest.TestCase):
     def test_serve_defaults_to_the_tablet_usb_address(self):
-        args = theatre.parser().parse_args(["serve", "--module", f"Fixture.App={Path(__file__).parent}"])
+        args = cli.parser().parse_args(["serve", "--module", f"Fixture.App={Path(__file__).parent}"])
         self.assertEqual((args.host, args.port), ("10.11.99.2", 8431))
 
     def test_serve_rejects_a_missing_module_directory(self):
         for module in "Fixture.App=/nonexistent", "Fixture.App=", "Fixture.App":
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                theatre.parser().parse_args(["serve", "--module", module])
+                cli.parser().parse_args(["serve", "--module", module])
 
     def test_serve_requires_a_module_or_an_existing_app(self):
         here = str(Path(__file__).parent)
         for extra in [], ["--app", "/nonexistent"], ["--app", here, "--module", f"app.parts={here}"]:
-            with self.subTest(extra), mock.patch.object(theatre.Server, "serve_forever"):
+            with self.subTest(extra), mock.patch.object(cli.Server, "serve_forever"):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                    theatre.main(["serve", "--host", "127.0.0.1", "--port", "0", *extra])
+                    cli.main(["serve", "--host", "127.0.0.1", "--port", "0", *extra])
 
     def test_snapshot_skips_a_symlink_loop(self):
         with tempfile.TemporaryDirectory() as root:
             os.symlink("loop", os.path.join(root, "loop"))
-            self.assertEqual(theatre.snapshot([root]), {})
+            self.assertEqual(server.snapshot([root]), {})
 
     def test_run_defaults_to_the_rm_alias_and_the_display(self):
         module = f"Example={Path(__file__).parent}"
-        args = theatre.parser().parse_args(["run", "--binary", "example", "--module", module])
+        args = cli.parser().parse_args(["run", "--binary", "example", "--module", module])
         defaults = args.ssh, args.host, args.port, args.headless, args.app_args
         self.assertEqual(defaults, ("rm", "10.11.99.2", 8431, False, []))
+
+
+class EntryPointTest(unittest.TestCase):
+    def test_the_script_and_the_module_start_the_same_command(self):
+        root = Path(__file__).resolve().parents[1]
+        for command in ["server/theatre.py"], ["-m", "theatre"]:
+            with self.subTest(command):
+                result = subprocess.run([sys.executable, *command, "--help"], cwd=root, capture_output=True, text=True)
+                self.assertIn("usage: theatre", result.stdout)
 
 
 class RunTest(unittest.TestCase):
@@ -217,8 +226,8 @@ class RunTest(unittest.TestCase):
     def run_theatre(self, *extra, loop=KeyboardInterrupt):
         argv = ["run", "--binary", str(self.binary), "--module", f"Example={self.root}"]
         log = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
-        with mock.patch.object(theatre.Server, "serve_forever", side_effect=loop):
-            theatre.main(argv + ["--host", "127.0.0.1", "--port", "0", *extra], self.runner)
+        with mock.patch.object(cli.Server, "serve_forever", side_effect=loop):
+            cli.main(argv + ["--host", "127.0.0.1", "--port", "0", *extra], self.runner)
         self.log = log.getvalue()
         return re.search(r"serving (\S+)", self.log)[1]
 
@@ -264,9 +273,9 @@ class RunTest(unittest.TestCase):
 
     def test_runs_an_app_without_modules(self):
         argv = ["run", "--binary", str(self.binary), "--app", str(self.root), "--host", "127.0.0.1", "--port", "0"]
-        with mock.patch.object(theatre.Server, "serve_forever", side_effect=KeyboardInterrupt):
+        with mock.patch.object(cli.Server, "serve_forever", side_effect=KeyboardInterrupt):
             with contextlib.redirect_stderr(io.StringIO()):
-                theatre.main(argv, self.runner)
+                cli.main(argv, self.runner)
         self.assertRegex(self.calls[3][-1], r"^systemd-run .* /home/root/theatre/example/example$")
         self.assertEqual(self.calls[-1], ["ssh", "rm", "systemctl stop theatre"])
 
