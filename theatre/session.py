@@ -92,6 +92,17 @@ class Session:
                     paths[str(path.relative_to(root))] = name
         (self.folder / f"version-{number}.json").write_text(json.dumps(version, indent=2))
 
+    def print_log(self, seen, wait):
+        """Prints log events after an event number, for an app whose output cannot be read. Returns the last number."""
+        for line in self.since(seen, wait=wait).splitlines():
+            event = json.loads(line)
+            seen = event["n"]
+            if event.get("type") == "log":
+                text = f"{event.get('level')}: {event.get('text')}\n"
+                self.log.write(text.encode())
+                sys.stderr.write(text)
+        return seen
+
     @contextlib.contextmanager
     def output(self):
         """A file to write the app's output to. Copies it to the terminal and app.log."""
@@ -124,7 +135,7 @@ def create(project, on, headless, binary, env):
         "on": on,
         "headless": headless,
         "commit": git(project.root, "rev-parse", "HEAD").decode().strip(),
-        "binary": hashlib.sha256(Path(binary).read_bytes()).hexdigest(),
+        "binary": hashlib.sha256(Path(binary).read_bytes()).hexdigest() if binary else "paired host",
         "args": project.args,
         "env": sorted(env),
     }

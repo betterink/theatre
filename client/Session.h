@@ -9,11 +9,12 @@
 
 namespace theatre {
 
-// Records the session when THEATRE_SESSION names one on the server.
+// Records to the server when given the session's token.
 class Session : public QObject, private QQmlAbstractUrlInterceptor {
     Q_OBJECT
 public:
-    Session(QQmlApplicationEngine &engine, const QUrl &server, const QStringList &modules);
+    Session(QQmlApplicationEngine &engine, const QUrl &server, const QStringList &modules,
+            const QString &session = qEnvironmentVariable("THEATRE_SESSION"));
     ~Session() override;
     void load(const QString &module, const QString &type);
     void reload();

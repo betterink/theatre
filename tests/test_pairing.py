@@ -1,0 +1,111 @@
+import contextlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from theatre import cli, pairing, session, tablet
+
+HOST = ROOT / "build/host/theatre-host"
+MAIN = """import QtQuick
+Item {
+    Label { id: label }
+    Timer { interval: 100; running: label.text === "last"; onTriggered: Qt.quit() }
+    Component.onCompleted: console.log("shows", label.text)
+}
+"""
+
+
+@unittest.skipUnless(HOST.is_file(), "build the project first")
+class PairingTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        for module in tablet, session:
+            self.enterContext(mock.patch.object(module, "HOME", self.root / "mac"))
+        self.enterContext(mock.patch("webbrowser.open", side_effect=AssertionError))
+        (self.root / "app").mkdir()
+        (self.root / "theatre.toml").write_text('name = "notes"\napp = "app"\n')
+        (self.root / "app/Main.qml").write_text(MAIN)
+        self.label("first")
+        env = {"HOME": str(self.root), "THEATRE_LISTEN": "127.0.0.1", "QT_QPA_PLATFORM": "offscreen"}
+        env |= {"QT_FORCE_STDERR_LOGGING": "1"}
+        self.host = subprocess.Popen([HOST], env=os.environ | env, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.host.stderr.close)
+        self.addCleanup(self.host.wait)
+        self.addCleanup(self.host.kill)
+        self.code = self.next_code()
+
+    def label(self, text):
+        (self.root / "app/Label.qml").write_text(f'import QtQuick\nText {{ text: "{text}" }}\n')
+
+    def next_code(self):
+        for line in self.host.stderr:
+            if found := re.search(r"pairing code (\d{6})", line):
+                return found[1]
+        self.fail("the host ended")
+
+    def pair(self, code):
+        with contextlib.redirect_stdout(io.StringIO()):
+            pairing.pair("127.0.0.1", lambda _: code)
+
+    def test_five_wrong_codes_replace_the_code(self):
+        for _ in range(5):
+            with self.assertRaisesRegex(SystemExit, "wrong code"):
+                self.pair("000000")
+        self.assertNotEqual(self.next_code(), self.code)
+        with self.assertRaisesRegex(SystemExit, "wrong code"):
+            self.pair(self.code)
+        self.assertEqual(tablet.settings(), {})
+
+    def test_refuses_an_unpaired_computer_and_another_version(self):
+        for request, message in ({"token": "x", "open": "http://127.0.0.1/"}, "not paired"), ({"protocol": 2}, "version 1"):
+            host = pairing.Host("127.0.0.1")
+            with contextlib.closing(host), self.assertRaisesRegex(SystemExit, message):
+                host.ask(**request)
+
+    def test_dev_opens_reloads_and_ends_with_the_app(self):
+        self.pair(self.code)
+        self.assertEqual((self.root / "mac/settings.json").stat().st_mode & 0o777, 0o600)
+        for _ in range(2):
+            self.label("first")
+            output = io.StringIO()
+
+            def edit():
+                deadline = time.monotonic() + 10
+                while "shows first" not in output.getvalue() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.label("last")
+
+            editor = threading.Thread(target=edit)
+            editor.start()
+            with contextlib.redirect_stderr(output):
+                cli.main(["dev", "--project", str(self.root), "--port", "0", "--viewer-port", "0"])
+            editor.join()
+            self.assertRegex(output.getvalue(), r"(?s)opened on the paired tablet.*shows first.*shows last")
+        events = max((self.root / "mac/sessions/notes").iterdir()) / "events.jsonl"
+        self.assertIn("reload", [json.loads(line)["type"] for line in events.read_text().splitlines()])
+
+    def test_the_app_closes_when_the_computer_goes_away(self):
+        self.pair(self.code)
+        for _ in range(2):
+            host = pairing.paired_host()
+            pairing.open_app(host, "http://127.0.0.1:9/", "")
+            other = pairing.paired_host()
+            with contextlib.closing(other), self.assertRaisesRegex(SystemExit, "another app is open"):
+                pairing.open_app(other, "http://127.0.0.1:9/", "")
+            host.close()
+            time.sleep(0.3)
+
+
+if __name__ == "__main__":
+    unittest.main()
