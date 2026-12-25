@@ -17,6 +17,8 @@ Session::Session(QQmlApplicationEngine &engine, const QUrl &server, const QStrin
     for (QString module : modules)
         m_roots << qmlRoot + module.replace('.', '/') + '/';
     m_engine.addUrlInterceptor(this);
+    if (const QString token = qEnvironmentVariable("THEATRE_SESSION"); !token.isEmpty())
+        m_recorder.emplace(m_engine, QUrl(m_server + "session/" + token + "/"));
     connect(&m_engine, &QQmlApplicationEngine::objectCreated, this, [this] {
         if (std::exchange(m_state, State::Idle) == State::Stale)
             QMetaObject::invokeMethod(this, &Session::reload, Qt::QueuedConnection);
@@ -53,12 +55,16 @@ void Session::listen() {
     if (!m_lastEvent.isEmpty()) request.setRawHeader("Last-Event-ID", m_lastEvent);
     QNetworkReply *events = m_engine.networkAccessManager()->get(request);
     events->setParent(this);
-    connect(events, &QIODevice::readyRead, this, [this, events, type = QByteArray()]() mutable {
+    connect(events, &QIODevice::readyRead, this, [this, events, type = QByteArray(), version = 0]() mutable {
         while (events->canReadLine()) {
             const QByteArray line = events->readLine().trimmed();
             if (line.startsWith("event:")) type = line.mid(6).trimmed();
             else if (line.startsWith("id:")) m_lastEvent = line.mid(3).trimmed();
-            else if (line.isEmpty() && std::exchange(type, {}) == "reload") reload();
+            else if (line.startsWith("data:")) version = line.mid(5).toInt();
+            else if (line.isEmpty() && std::exchange(type, {}) == "reload") {
+                if (m_recorder) m_recorder->record("reload", {{"version", version}});
+                reload();
+            }
         }
     });
     connect(events, &QNetworkReply::finished, this, [this, events] {
