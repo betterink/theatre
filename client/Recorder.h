@@ -15,6 +15,7 @@ class QQmlApplicationEngine;
 namespace theatre {
 
 class Player;
+class Remote;
 class Sender;
 
 // Records an app event. Does nothing outside a recorded session.
@@ -31,6 +32,8 @@ public:
     void record(const char *type, QJsonObject event);
     // Repeats the session the server replays, then quits the app.
     void replay(QNetworkAccessManager &network);
+    // Lets the viewer touch, draw and type.
+    void allowControl(QNetworkAccessManager &network);
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 private:
@@ -41,6 +44,7 @@ private:
     Screen m_screen;
     const QUrl m_endpoint;
     std::unique_ptr<Player> m_player;
+    std::unique_ptr<Remote> m_remote;
     QMutex m_mutex;
     QByteArray m_lines;
 };

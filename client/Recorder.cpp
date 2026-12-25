@@ -13,6 +13,7 @@
 #include <chrono>
 #include <utility>
 #include "Player.h"
+#include "Remote.h"
 #include "Sender.h"
 
 namespace theatre {
@@ -181,6 +182,10 @@ Recorder::~Recorder() {
 void Recorder::replay(QNetworkAccessManager &network) {
     m_screen.replay();
     m_player = std::make_unique<Player>(*this, m_screen, network, m_endpoint);
+}
+
+void Recorder::allowControl(QNetworkAccessManager &network) {
+    m_remote = std::make_unique<Remote>(m_screen, network, m_endpoint);
 }
 
 Recorder *Recorder::current() { return active; }

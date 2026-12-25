@@ -1,3 +1,4 @@
+import contextlib
 import hmac
 import json
 import mimetypes
@@ -83,6 +84,8 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(self.path.partition("?")[0])
         if path == "/events":
             return self.events()
+        if self.session_path() == "input":
+            return self.controls()
         if self.server.recording and (name := self.session_path()):
             return self.get_recorded(name)
         for prefix, root in self.server.modules:
@@ -92,6 +95,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.app and path.startswith("/app/"):
             return self.get_file(self.server.app, PurePosixPath(path.removeprefix("/app/")), app_qmldir)
         self.reply(404)
+
+    def controls(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.end_headers()
+        with contextlib.closing(self.server.session.controls_for_app(self.server.keepalive)) as lines:
+            for line in lines:
+                try:
+                    self.wfile.write(line)
+                except OSError:
+                    return
 
     def get_recorded(self, name):
         recording, (kind, _, number) = self.server.recording, name.partition("/")
