@@ -3,6 +3,7 @@
 import math
 import time
 
+GAP = 100
 DOWN, MOVE, UP = "down", "move", "up"
 PEN = {DOWN: 92, MOVE: 87, UP: 93}
 TOUCH = {DOWN: 194, MOVE: 195, UP: 196}
@@ -42,11 +43,10 @@ def key(code, text, at):
     return [event | {"event": 6}, event | {"event": 7}]
 
 
-def translate(message):
-    """The events of one message. Raises ValueError for a message that makes no sense."""
+def translate(message, now):
+    """The events of one message sent at now. Raises ValueError for a message that makes no sense."""
     if not isinstance(message, dict):
         raise ValueError("expected an object")
-    now = round(time.monotonic() * 1000)
     tool = message.get("tool", "finger")
     if "tap" in message:
         x, y = message["tap"]
@@ -65,3 +65,13 @@ def translate(message):
         return key(KEYS[message["key"]], TEXTS.get(message["key"], ""), now)
     pressure = message.get("pressure", 0.5)
     return [point(tool, message.get("phase"), message.get("x"), message.get("y"), message.get("time", now), pressure)]
+
+
+def translate_all(messages):
+    """The events of messages sent together, one after the other."""
+    now, events = round(time.monotonic() * 1000), []
+    for message in messages:
+        events += translate(message, now)
+        if events and "phase" not in message:
+            now = events[-1]["time"] + GAP
+    return events

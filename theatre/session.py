@@ -33,8 +33,7 @@ class Session:
         self.changed = threading.Condition()
         self.offsets = [0]
         self.window = None
-        self.controls = []
-        self.controlled = 0
+        self.listeners = []
         self.events = open(self.folder / "events.jsonl", "ab", buffering=0)
         self.log = open(self.folder / "app.log", "ab", buffering=0)
 
@@ -50,12 +49,20 @@ class Session:
             data = data.replace(value, b"[hidden]")
         return data
 
+    def clean(self, value):
+        """Removes secrets from the strings of an event, which stays valid JSON."""
+        if isinstance(value, str):
+            return self.redact(value.encode(errors="replace")).decode()
+        if isinstance(value, dict):
+            return {key: self.clean(each) for key, each in value.items()}
+        return [self.clean(each) for each in value] if isinstance(value, list) else value
+
     def add(self, *events):
         """Numbers and stores events in the order they arrive."""
         with self.changed:
             for event in events:
-                numbered = {"n": len(self.offsets), "at": round(time.monotonic() - self.started, 3), **event}
-                line = self.redact(json.dumps(numbered, separators=(",", ":"), ensure_ascii=False).encode()) + b"\n"
+                numbered = {**event, "n": len(self.offsets), "at": round(time.monotonic() - self.started, 3)}
+                line = json.dumps(self.clean(numbered), separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
                 self.events.write(line)
                 self.offsets.append(self.offsets[-1] + len(line))
                 if event.get("type") == "window":
@@ -65,26 +72,27 @@ class Session:
     def control(self, events):
         """Passes input to the app. False when no app is listening."""
         with self.changed:
-            if self.controlled:
-                self.controls += events
-                self.changed.notify_all()
-            return self.controlled > 0
+            for waiting in self.listeners:
+                waiting += events
+            self.changed.notify_all()
+            return bool(self.listeners)
 
     def controls_for_app(self, keepalive):
         """Yields input as lines for one connected app, and an empty line when there is none for a while."""
+        waiting = []
         with self.changed:
-            self.controlled += 1
-            seen = len(self.controls)
+            self.listeners.append(waiting)
         try:
             yield b"\n"
             while True:
                 with self.changed:
-                    self.changed.wait_for(lambda: len(self.controls) > seen, keepalive)
-                    events, seen = self.controls[seen:], len(self.controls)
+                    self.changed.wait_for(lambda: waiting, keepalive)
+                    events = waiting.copy()
+                    waiting.clear()
                 yield b"".join(json.dumps(event).encode() + b"\n" for event in events) or b"\n"
         finally:
             with self.changed:
-                self.controlled -= 1
+                self.listeners = [each for each in self.listeners if each is not waiting]
 
     def add_screen(self, number, png):
         (self.folder / "screens" / f"{number}.png").write_bytes(png)
@@ -96,7 +104,7 @@ class Session:
             last = len(self.offsets) - 1
         return {**self.details, "folder": str(self.folder), "last_event": last, "screen": self.screen} | {
             "window": self.window,
-            "controllable": self.controlled > 0,
+            "controllable": bool(self.listeners),
         }
 
     def since(self, number, limit=1000, wait=0):
@@ -116,6 +124,8 @@ class Session:
         for root in roots:
             paths = version[str(root)] = {}
             for path in Path(root).rglob("*"):
+                if not path.is_file() or not path.resolve().is_relative_to(Path(root).resolve()):
+                    continue
                 with contextlib.suppress(OSError):
                     data = path.read_bytes()
                     name = hashlib.sha256(data).hexdigest()
@@ -143,7 +153,8 @@ class Session:
         def copy():
             with open(reader, "rb", buffering=0) as source:
                 while data := source.readline():
-                    self.log.write(self.redact(data))
+                    data = self.redact(data)
+                    self.log.write(data)
                     sys.stderr.write(data.decode(errors="replace"))
 
         thread = threading.Thread(target=copy, daemon=True)

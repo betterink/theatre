@@ -216,7 +216,8 @@ bool Recorder::eventFilter(QObject *watched, QEvent *event) {
     } else if (const QJsonObject input = describe(*event, *static_cast<QWindow *>(watched)); !input.isEmpty()) {
         if (m_player && event->spontaneous()) return true;
         record("input", input);
-        m_screen.input(isDown(*event));
+        // The pen or finger behind a synthesized event is tracked itself.
+        if (!input["synthesized"].toBool()) m_screen.input(input["input"].toString(), isDown(*event));
     }
     return false;
 }

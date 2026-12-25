@@ -15,7 +15,8 @@ class Launcher : public QObject {
     Q_PROPERTY(QStringList addresses READ addresses CONSTANT)
     Q_PROPERTY(bool open READ isOpen NOTIFY openChanged)
 public:
-    explicit Launcher(const QHostAddress &address);
+    // code: the first pairing code, random when empty
+    Launcher(const QHostAddress &address, const QString &code);
     ~Launcher() override;
     QString code() const { return m_code; }
     QStringList addresses() const { return m_addresses; }

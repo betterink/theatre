@@ -67,6 +67,7 @@ def report(recording, result):
     events = [json.loads(line) for line in (result.folder / "events.jsonl").read_text().splitlines()]
     end = next((event for event in events if event["type"] == "replayed"), None)
     compared = [event for event in events if event["type"] == "compared"]
+    missing = sorted(recording.images.keys() - {event["screen"] for event in compared})
     differ = [event for event in compared if event.get("different") or event.get("problem")]
     for event in differ:
         number = event["screen"]
@@ -77,15 +78,21 @@ def report(recording, result):
     if not end or end["problem"]:
         sys.exit(f"the replay did not finish: {end['problem'] if end else 'the app ended early'}")
     print(f"{end['steps']} steps replayed, {len(compared)} screens compared, {len(differ)} differ. {NOTE}")
-    if differ:
+    if missing:
+        print(f"not compared: screens {', '.join(map(str, missing))}")
+    if differ or missing:
         sys.exit(1)
 
 
 def replay(project, args, runner):
     if project.before and not project.replay.before:
         sys.exit(f"{FILE}: before may start paid services. Set [replay] before to a stand-in for them")
-    env = project.env | project.replay.env
-    project = dataclasses.replace(project, before=project.replay.before, after=project.replay.after, env=env)
+    stand_in = project.replay
+    targets = {
+        name: dataclasses.replace(target, env=target.env | stand_in.env)
+        for name, target in {"tablet": project.tablet, "mac": project.mac}.items()
+    }
+    project = dataclasses.replace(project, before=stand_in.before, after=stand_in.after, **targets)
     folder = find(project, args.session)
     with tempfile.TemporaryDirectory() as copies:
         recording = Recording(folder, copies)

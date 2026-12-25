@@ -71,9 +71,15 @@ class Project:
             sys.exit(f"{FILE}: set either [modules] or app")
         if self.modules and not (self.build.binary or self.tablet.binary or self.mac.binary):
             sys.exit(f"{FILE}: [build] needs the binary's path inside the build folder")
+        for name in self.files:
+            if name in ("", ".", "..") or "/" in name or name in self.binary_names():
+                sys.exit(f"{FILE}: files: {name!r} must be a plain file name other than the binary's")
         for folder in self.served():
             if not folder.is_dir():
                 sys.exit(f"{FILE}: {folder} is not a folder")
+
+    def binary_names(self):
+        return {Path(each.binary).name for each in (self.build, self.tablet, self.mac)}
 
     def served(self):
         return [(self.root / folder).resolve() for folder in [*self.modules.values(), *filter(None, [self.app])]]

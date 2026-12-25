@@ -98,6 +98,8 @@ int main(int argc, char **argv) {
         return 1;
 
     window.setWidth(300);
+    QKeyEvent key(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &key);
     QElapsedTimer held;
     held.start();
     while (held.elapsed() < 600)

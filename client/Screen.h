@@ -1,6 +1,7 @@
 #pragma once
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
+#include <QtCore/QSet>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
@@ -19,7 +20,7 @@ public:
     Screen(Recorder &recorder, const QUrl &endpoint);
     ~Screen() override;
     void watch(QQuickWindow *window);
-    void input(bool down);
+    void input(const QString &device, bool down);
     // From now on takes pictures only when told to, and compares them with the recording's.
     void replay();
     void grab(int number);
@@ -34,7 +35,7 @@ private:
     QPointer<QQuickWindow> m_window;
     int m_number = 0;
     bool m_replaying = false;
-    bool m_down = false;
+    QSet<QString> m_down;
     bool m_changed = false;
     bool m_sending = false;
 };

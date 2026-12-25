@@ -57,4 +57,8 @@ def build(project, on, runner=subprocess.run):
         binary = folder / (target.binary or project.build.binary)
     if not binary.is_file():
         sys.exit(f"the build did not produce {binary}")
+    # ELF header: 64-bit little-endian for machine 183, AArch64.
+    header = binary.read_bytes()[:20]
+    if on == "tablet" and (header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\xb7\x00"):
+        sys.exit(f"{binary} is not built for the tablet")
     return binary

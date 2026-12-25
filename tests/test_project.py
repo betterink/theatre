@@ -26,11 +26,14 @@ MODE = "$USER_NAME-mode"
 [files]
 "connection.json" = "connection"
 [tablet]
-command = "mkdir -p out && echo {theatre} > out/notes"
+command = "mkdir -p out && cp elf out/notes && echo {theatre} >> out/notes"
 binary = "out/notes"
 [tablet.env]
 ONLY = "tablet"
 """
+
+
+ELF = b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00"
 
 
 class ProjectCase(unittest.TestCase):
@@ -44,6 +47,7 @@ class ProjectCase(unittest.TestCase):
         self.browser = self.enterContext(mock.patch("webbrowser.open"))
         os.environ.pop("THEATRE_TABLET", None)
         (self.root / "ui").mkdir()
+        (self.root / "elf").write_bytes(ELF)
         self.remote = []
         self.sent = {}
         self.active = 3
@@ -56,12 +60,22 @@ class ProjectCase(unittest.TestCase):
         if options.get("shell"):
             return subprocess.run(command, check=check, **options)
         self.remote.append((command[-2], command[-1]))
-        if stdin := options.get("stdin"):
+        if hasattr(stdin := options.get("stdin"), "read"):
             self.sent[command[-1]] = stdin.read()
-        if command[-1] == tablet.FOLLOW:
+        if command[-1] == tablet.HOLD:
             self.on_follow()
         code = self.active if "is-active --quiet" in command[-1][:40] else 0
         return subprocess.CompletedProcess(command, code, "aarch64\n", "")
+
+    def refuse(self, start):
+        fake = self.runner
+
+        def failing(command, check, **options):
+            if str(command[-1]).startswith(start):
+                raise subprocess.CalledProcessError(1, command)
+            return fake(command, check, **options)
+
+        self.runner = failing
 
     def theatre(self, *argv):
         output = io.StringIO()
@@ -75,11 +89,14 @@ class ProjectCase(unittest.TestCase):
 
 class BuildTest(ProjectCase):
     def test_runs_the_projects_own_command_and_prints_the_binary(self):
-        self.configure('[modules]\nA = "ui"\n[tablet]\ncommand = "echo {theatre} > notes"\nbinary = "notes"\n')
+        self.configure('[modules]\nA = "ui"\n[tablet]\ncommand = "cp elf notes && echo {theatre} >> notes"\nbinary = "notes"\n')
         with contextlib.redirect_stdout(io.StringIO()) as output:
             cli.main(["build", "--project", str(self.root / "ui")])
         self.assertEqual(output.getvalue(), f"{self.root}/notes\n")
-        self.assertEqual((self.root / "notes").read_text(), f"{build.NATIVE}\n")
+        self.assertEqual((self.root / "notes").read_bytes(), ELF + f"{build.NATIVE}\n".encode())
+        (self.root / "elf").write_bytes(b"\xcf\xfa\xed\xfe")
+        with self.assertRaisesRegex(SystemExit, "not built for the tablet"):
+            cli.main(["build", "--project", str(self.root / "ui")])
 
     def test_a_cmake_project_builds_in_the_sdk_container(self):
         self.configure('[modules]\nA = "ui"\n[build]\ntarget = "a"\nbinary = "a"\n')
@@ -104,7 +121,7 @@ class DevTest(ProjectCase):
         url = re.search(r"serving (\S+),", self.dev())[1]
         commands = self.commands()
         self.assertEqual(commands[0], "systemctl is-active --quiet theatre")
-        self.assertEqual(list(self.sent.values()), [f"{build.NATIVE}\n".encode(), b"secret\n"])
+        self.assertEqual(list(self.sent.values()), [ELF + f"{build.NATIVE}\n".encode(), b"secret\n"])
         self.assertIn("chmod 600 /home/root/theatre/notes/connection.json.new", commands[2])
         run = commands[3]
         self.assertRegex(run, r"^systemd-run .*stop xochitl.*start xochitl")
@@ -112,7 +129,7 @@ class DevTest(ProjectCase):
             self.assertIn(f"--setenv={part}", run)
         self.assertTrue(run.endswith("/home/root/theatre/notes/notes --connection connection.json --user=pat"), run)
         removed = "rm -f /home/root/theatre/notes/connection.json"
-        self.assertEqual(commands[4:], [tablet.FOLLOW, "systemctl stop theatre", removed])
+        self.assertEqual(commands[4:], [tablet.HOLD, "systemctl stop theatre", removed])
         self.assertEqual((self.root / "after").read_text(), "pat\n")
 
     def test_opens_a_browser_only_when_asked(self):
@@ -140,6 +157,36 @@ class DevTest(ProjectCase):
                 self.assertIn("systemctl stop theatre", self.commands())
                 (self.root / "after").unlink()
 
+    def test_a_failed_start_leaves_another_app_running(self):
+        self.configure(NATIVE_PROJECT)
+        self.refuse("systemd-run")
+        with self.assertRaises((SystemExit, subprocess.CalledProcessError)):
+            self.dev()
+        self.assertNotIn("systemctl stop theatre", self.commands())
+        self.assertIn("rm -f /home/root/theatre/notes/connection.json", self.commands())
+
+    def test_the_app_stops_when_the_mac_goes_silent(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        for name, body in {
+            "systemctl": 'case $1 in show) echo id;; is-active) [ ! -e "$0.stopped" ];; stop) touch "$0.stopped";; esac',
+            "journalctl": "exec sleep 5",
+        }.items():
+            (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+            (tools / name).chmod(0o755)
+        script = tablet.HOLD.replace("-t 60", "-t 1")
+        self.assertNotEqual(script, tablet.HOLD)
+        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}"}
+        app = subprocess.Popen(["bash", "-c", script], stdin=subprocess.PIPE, env=env)
+        for _ in range(8):
+            app.stdin.write(b"\n")
+            app.stdin.flush()
+            time.sleep(0.25)
+        self.assertFalse((tools / "systemctl.stopped").exists())
+        app.wait(10)
+        app.stdin.close()
+        self.assertTrue((tools / "systemctl.stopped").exists())
+
     def test_refuses_a_busy_or_unreachable_tablet_before_building(self):
         self.configure(NATIVE_PROJECT)
         for self.active, message in (0, "already active"), (255, "cannot reach"):
@@ -160,6 +207,29 @@ class DeployTest(ProjectCase):
         self.assertTrue(run.endswith("/home/root/theatre/apps/notes/notes"))
 
 
+    def test_install_keeps_the_apps_own_files_and_restores_after_a_failure(self):
+        folder = self.root / "apps/my notes"
+        (folder / ".next/app").mkdir(parents=True)
+        (folder / "app").mkdir()
+        for name, text in {"notes": "old", "app/Main.qml": "old", "saved": "mine", ".next/notes": "new"}.items():
+            (folder / name).write_text(text)
+        (folder / ".next/app/Main.qml").write_text("new")
+
+        def local(command, check):
+            return subprocess.run(["bash", "-c", command[-1]], check=check, capture_output=True)
+
+        def contents():
+            return [(folder / name).read_text() for name in ("notes", "app/Main.qml", "saved")]
+
+        device = tablet.Tablet("tab", local)
+        device.install(str(folder), ["notes", "app"])
+        self.assertEqual(contents(), ["new", "new", "mine"])
+        (folder / ".next/notes").write_text("newer")
+        with self.assertRaises(subprocess.CalledProcessError):
+            device.install(str(folder), ["notes", "app"])
+        self.assertEqual(contents(), ["new", "new", "mine"])
+
+
 class ConfigurationTest(ProjectCase):
     def test_rejects_mistakes_by_name(self):
         for text, message in {
@@ -170,6 +240,8 @@ class ConfigurationTest(ProjectCase):
             'app = "ui"\nargs = "--x"': "args must be a list",
             'app = "ui"\nname = "../up"': "name must be",
             '[modules]\nA = "ui"': "needs the binary",
+            'app = "ui"\n[files]\n"../up" = "ui"': "must be a plain file name",
+            'app = "ui"\n[files]\n"/up" = "ui"': "must be a plain file name",
             "app = ": "Invalid value",
         }.items():
             self.configure(text)
@@ -223,14 +295,7 @@ class RunTest(ProjectCase):
         self.assertEqual(self.commands()[-1], "systemctl stop theatre")
 
     def test_leaves_the_unit_alone_when_it_failed_to_start(self):
-        fake = self.runner
-
-        def failing(command, check, **options):
-            if command[-1].startswith("systemd-run"):
-                raise subprocess.CalledProcessError(1, command)
-            return fake(command, check, **options)
-
-        self.runner = failing
+        self.refuse("systemd-run")
         with self.assertRaisesRegex(SystemExit, "failed with exit code 1"):
             self.run_binary()
         self.assertNotIn("systemctl stop theatre", self.commands())

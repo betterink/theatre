@@ -10,7 +10,8 @@ int main(int argc, char **argv) {
     QQmlApplicationEngine engine;
     if (server.isEmpty() && installed.isEmpty()) {
         app.setQuitOnLastWindowClosed(false);
-        Launcher launcher(QHostAddress(qEnvironmentVariable("THEATRE_LISTEN", "10.11.99.1")));
+        Launcher launcher(QHostAddress(qEnvironmentVariable("THEATRE_LISTEN", "10.11.99.1")),
+                          qEnvironmentVariable("THEATRE_TEST_CODE"));
         engine.setInitialProperties({{"launcher", QVariant::fromValue(&launcher)}});
         engine.loadFromModule("Theatre.Host", "Launcher");
         return app.exec();

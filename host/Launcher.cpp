@@ -1,6 +1,5 @@
 #include "Launcher.h"
 #include <QtCore/QCoreApplication>
-#include <QtCore/QDebug>
 #include <QtCore/QDir>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -36,8 +35,9 @@ struct Launcher::App {
     }
 };
 
-Launcher::Launcher(const QHostAddress &address) {
-    renewCode();
+Launcher::Launcher(const QHostAddress &address, const QString &code) {
+    if (code.isEmpty()) renewCode();
+    else m_code = code;
     m_silence.setSingleShot(true);
     m_silence.setInterval(silence);
     connect(&m_silence, &QTimer::timeout, this, &Launcher::close);
@@ -61,7 +61,6 @@ Launcher::~Launcher() = default;
 void Launcher::renewCode() {
     m_attempts = 0;
     m_code = QString::number(QRandomGenerator::system()->bounded(100000, 1000000));
-    qInfo().noquote() << "pairing code" << m_code;
     emit codeChanged();
 }
 
