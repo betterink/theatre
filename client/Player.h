@@ -5,10 +5,9 @@
 #include <QtCore/QObject>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
-#include <QtGui/QPointingDevice>
+#include "Hand.h"
 
 class QNetworkAccessManager;
-class QWindow;
 
 namespace theatre {
 
@@ -25,16 +24,12 @@ private:
     void play();
     // False while the step has to wait.
     bool perform(const QJsonObject &step);
-    void send(QWindow *window, const QJsonObject &input);
     void finish(const QString &problem = {});
     Recorder &m_recorder;
     Screen &m_screen;
     QNetworkAccessManager &m_network;
     const QUrl m_endpoint;
-    QPointingDevice m_pen;
-    QPointingDevice m_eraser;
-    QPointingDevice m_finger;
-    QPointingDevice *m_last = &m_pen;
+    Hand m_hand;
     QList<QJsonObject> m_steps;
     qsizetype m_next = 0;
     int m_loads = 0;

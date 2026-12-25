@@ -4,8 +4,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
+from theatre import control
 from theatre.activity import Activity
 
+LARGEST_INPUT = 1024 * 1024
 PAGE = Path(__file__).with_name("viewer.html")
 HELP = """GET /status                     run details, last event number, latest screen number
 GET /screen.png                 latest screen; X-Theatre-Screen names its number
@@ -13,6 +15,12 @@ GET /screens/<number>.png       an earlier screen
 GET /activity?since=N&wait=S    what the user and the app did, one JSON line each
 GET /events?since=N&wait=S      every raw event, one JSON line each; at most limit=1000
 GET /log?since=BYTES            the app's own output; X-Theatre-Next is the next since
+POST /input                     act on the tablet, one JSON object per line:
+    {"tap": [x, y]}                          tool is finger (default), pen or eraser
+    {"stroke": [[x, y], ...], "tool": "pen"}
+    {"tool": "finger", "phase": "down"|"move"|"up", "x": x, "y": y, "time": ms}
+    {"text": "hello"} or {"key": "Enter"}
+Coordinates are window pixels; /status names the window's size.
 since is the n of the last line you have; wait holds the reply up to 30 s until there is more.
 """
 
@@ -52,9 +60,30 @@ class Viewer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def is_local(self):
+        """Another site's page must not read or control the session, by its own request or a name that resolves here."""
+        hosts = [f"{name}:{self.server.server_port}" for name in ("127.0.0.1", "localhost")]
+        origin = self.headers.get("Origin")
+        return self.headers.get("Host") in hosts and origin in [None, *(f"http://{host}" for host in hosts)]
+
+    def do_POST(self):
+        self.close_connection = True
+        size = int(self.headers.get("Content-Length") or 0)
+        if not self.is_local():
+            return self.reply(403, b"")
+        if self.path != "/input" or size > LARGEST_INPUT:
+            return self.reply(404 if self.path != "/input" else 413, HELP.encode())
+        try:
+            lines = self.rfile.read(size).splitlines()
+            events = [event for line in lines for event in control.translate(json.loads(line))]
+        except (ValueError, TypeError, IndexError) as error:
+            return self.reply(400, f"{error}\n\n{HELP}".encode())
+        if not self.server.session.control(events):
+            return self.reply(409, b"no app is listening for input\n")
+        self.reply(204, b"")
+
     def do_GET(self):
-        # Another site's page must not read the session through a name that resolves here.
-        if self.headers.get("Host") not in [f"{name}:{self.server.server_port}" for name in ("127.0.0.1", "localhost")]:
+        if not self.is_local():
             return self.reply(403, b"")
         url = urlsplit(self.path)
         session = self.server.session

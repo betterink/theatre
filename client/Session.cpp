@@ -20,6 +20,7 @@ Session::Session(QQmlApplicationEngine &engine, const QUrl &server, const QStrin
     if (!session.isEmpty()) {
         m_recorder.emplace(m_engine, QUrl(m_server + "session/" + session + "/"));
         if (qEnvironmentVariableIsSet("THEATRE_REPLAY")) m_recorder->replay(*m_engine.networkAccessManager());
+        else m_recorder->allowControl(*m_engine.networkAccessManager());
     }
     connect(&m_engine, &QQmlApplicationEngine::objectCreated, this, [this] {
         if (std::exchange(m_state, State::Idle) == State::Stale)

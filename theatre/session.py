@@ -32,6 +32,9 @@ class Session:
         self.write("details.json", json.dumps({"started": datetime.now().isoformat(), **details}, indent=2).encode())
         self.changed = threading.Condition()
         self.offsets = [0]
+        self.window = None
+        self.controls = []
+        self.controlled = 0
         self.events = open(self.folder / "events.jsonl", "ab", buffering=0)
         self.log = open(self.folder / "app.log", "ab", buffering=0)
 
@@ -55,7 +58,33 @@ class Session:
                 line = self.redact(json.dumps(numbered, separators=(",", ":"), ensure_ascii=False).encode()) + b"\n"
                 self.events.write(line)
                 self.offsets.append(self.offsets[-1] + len(line))
+                if event.get("type") == "window":
+                    self.window = [event.get("width"), event.get("height")]
             self.changed.notify_all()
+
+    def control(self, events):
+        """Passes input to the app. False when no app is listening."""
+        with self.changed:
+            if self.controlled:
+                self.controls += events
+                self.changed.notify_all()
+            return self.controlled > 0
+
+    def controls_for_app(self, keepalive):
+        """Yields input as lines for one connected app, and an empty line when there is none for a while."""
+        with self.changed:
+            self.controlled += 1
+            seen = len(self.controls)
+        try:
+            yield b"\n"
+            while True:
+                with self.changed:
+                    self.changed.wait_for(lambda: len(self.controls) > seen, keepalive)
+                    events, seen = self.controls[seen:], len(self.controls)
+                yield b"".join(json.dumps(event).encode() + b"\n" for event in events) or b"\n"
+        finally:
+            with self.changed:
+                self.controlled -= 1
 
     def add_screen(self, number, png):
         (self.folder / "screens" / f"{number}.png").write_bytes(png)
@@ -65,7 +94,10 @@ class Session:
     def status(self):
         with self.changed:
             last = len(self.offsets) - 1
-        return {**self.details, "folder": str(self.folder), "last_event": last, "screen": self.screen}
+        return {**self.details, "folder": str(self.folder), "last_event": last, "screen": self.screen} | {
+            "window": self.window,
+            "controllable": self.controlled > 0,
+        }
 
     def since(self, number, limit=1000, wait=0):
         """Stored lines after an event number. Waits for one if there is none yet."""
