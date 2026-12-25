@@ -28,13 +28,14 @@ def app_qmldir(directory):
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, modules, address, app=None, debounce=0.2, keepalive=15):
+    def __init__(self, modules, address, app=None, debounce=0.2, keepalive=15, quiet=False):
         super().__init__(address, Handler)
         self.modules = sorted(modules, key=lambda module: len(module[0]), reverse=True)
         self.app = app
         self.roots = [root for _, root in self.modules] + ([app] if app else [])
         self.debounce = debounce
         self.keepalive = keepalive
+        self.quiet = quiet
         self.files = snapshot(self.roots)
         self.reload_at = None
         self.boot = time.time_ns()
@@ -77,6 +78,10 @@ class Handler(BaseHTTPRequestHandler):
                 content_type = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
                 return self.reply(200, file.read_bytes(), content_type)
         self.reply(404)
+
+    def log_request(self, code="-", size="-"):
+        if not self.server.quiet or int(code) >= 400:
+            super().log_request(code, size)
 
     def events(self):
         seen, last = self.server.reloads, self.headers["Last-Event-ID"]

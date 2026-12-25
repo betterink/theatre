@@ -1,13 +1,14 @@
 import argparse
 import contextlib
+import os
 import signal
 import subprocess
 import sys
 from pathlib import Path
 
-from theatre import build, project
+from theatre import build, dev, project
 from theatre.server import Server
-from theatre.tablet import tablet
+from theatre.tablet import Tablet, choose, destination, save_settings, tablet
 
 POLL = 0.1
 
@@ -40,9 +41,24 @@ def parser():
         command.add_argument("--app", type=parse_app, metavar="DIR", help="QML-only app for theatre-host")
         command.add_argument("--host", default="10.11.99.2")
         command.add_argument("--port", type=int, default=8431)
+    start = commands.add_parser("dev", help="build and run this project with live reload")
     make = commands.add_parser("build", help="build this project")
-    make.add_argument("--project", default=".", metavar="DIR", help="folder of theatre.toml or below it")
-    make.add_argument("--on", choices=["tablet", "mac"], default="tablet")
+    deploy = commands.add_parser("deploy", help="build this project, install it on the tablet and start it")
+    deploy.add_argument("--no-start", action="store_true", help="install only")
+    commands.add_parser("start", help="start this project's installed app on the tablet")
+    commands.add_parser("stop", help="stop the running app and give the display back")
+    commands.add_parser("logs", help="follow the log of the running app")
+    connect = commands.add_parser("connect", help="check and remember the tablet's address")
+    connect.add_argument("address", help="IP address, IP:PORT, USER@HOST or ssh alias")
+    for command in start, make, deploy, commands.choices["start"]:
+        command.add_argument("--project", default=".", metavar="DIR", help="folder of theatre.toml or below it")
+    for command in start, make:
+        command.add_argument("--on", choices=["tablet", "mac"], default="tablet")
+    for name in "dev", "deploy", "start", "stop", "logs":
+        commands.choices[name].add_argument("--tablet", metavar="ADDRESS", help="default: the remembered tablet")
+    start.add_argument("--headless", action="store_true", help="run offscreen and leave the display alone")
+    start.add_argument("--host", help="address of this computer that the tablet can reach; found by default")
+    start.add_argument("--port", type=int, default=8431)
     return parser
 
 
@@ -50,22 +66,48 @@ def interrupt(*_):
     raise KeyboardInterrupt
 
 
-def main(argv=None, runner=subprocess.run):
-    cli = parser()
-    args = cli.parse_args(argv)
-    if args.command == "build":
-        return print(build.build(project.load(args.project), args.on, runner))
-    if not (args.module or args.app):
-        cli.error("one of --module or --app is required")
-    if args.app and any(f"{prefix}/".startswith("app/") for prefix, _ in args.module):
-        cli.error("a module under URI app cannot be served together with --app")
-    for number in signal.SIGTERM, signal.SIGHUP:
-        signal.signal(number, interrupt)
+def serve(args, runner):
     with Server(args.module, (args.host, args.port), args.app) as server:
         url = f"http://{args.host}:{server.server_port}/"
         print(f"serving {url}", file=sys.stderr)
         with tablet(args, url, runner) if args.command == "run" else contextlib.nullcontext():
-            try:
+            with contextlib.suppress(KeyboardInterrupt):
                 server.serve_forever(POLL)
-            except KeyboardInterrupt:
-                pass
+
+
+def connect(address, runner):
+    result = Tablet(destination(address), runner).run("uname", "-m", check=False, capture_output=True, text=True)
+    if result.returncode or result.stdout.strip() != "aarch64":
+        sys.exit(f"no tablet at {address}: {result.stderr.strip() or result.stdout.strip()}")
+    save_settings(tablet=address)
+    print(f"remembered {address}")
+
+
+def main(argv=None, runner=subprocess.run):
+    cli = parser()
+    args = cli.parse_args(argv)
+    for number in signal.SIGTERM, signal.SIGHUP:
+        signal.signal(number, interrupt)
+    try:
+        if args.command in ("serve", "run"):
+            if not (args.module or args.app):
+                cli.error("one of --module or --app is required")
+            if args.app and any(f"{prefix}/".startswith("app/") for prefix, _ in args.module):
+                cli.error("a module under URI app cannot be served together with --app")
+            serve(args, runner)
+        elif args.command == "connect":
+            connect(args.address, runner)
+        elif args.command in ("stop", "logs"):
+            device = Tablet(choose(args.tablet), runner)
+            device.stop() if args.command == "stop" else device.follow()
+        elif args.command == "build":
+            print(build.build(project.load(args.project), args.on, runner))
+        else:
+            getattr(dev, args.command)(project.load(args.project), args, runner)
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except subprocess.CalledProcessError as error:
+        if os.environ.get("THEATRE_DEBUG"):
+            raise
+        command = error.cmd if isinstance(error.cmd, str) else " ".join(error.cmd[:2])
+        sys.exit(f"{command} failed with exit code {error.returncode}")
