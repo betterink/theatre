@@ -43,6 +43,25 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(self.stored(2)[0]["text"], "key [hidden]")
         self.assertEqual(self.stored(9), [])
 
+    def test_events_stay_valid_json_with_the_servers_numbers(self):
+        run = session.Session(self.root / "other", {}, ["123456"])
+        self.addCleanup(run.close)
+        run.add({"type": "x", "n": 0, "at": -1, "v": 1234567, "deep": [{"text": "a 123456"}]})
+        event = json.loads(run.since(0))
+        self.assertEqual((event["n"], event["v"], event["deep"]), (1, 1234567, [{"text": "a [hidden]"}]))
+        self.assertGreaterEqual(event["at"], 0)
+
+    def test_the_captured_screen_sets_the_size(self):
+        self.session.add({"type": "window", "width": 640, "height": 480})
+        self.session.add({"type": "screen", "screen": 1, "width": 1620, "height": 2160})
+        self.assertEqual(self.session.status()["window"], [1620, 2160])
+
+    def test_leaves_out_files_from_outside_the_folder(self):
+        (self.root / "private").write_text("private")
+        (self.root / "app/link").symlink_to(self.root / "private")
+        self.session.keep_version(7, [self.root / "app"])
+        self.assertNotIn("link", (self.root / "run/version-7.json").read_text())
+
     def test_stores_screens_by_number(self):
         self.assertEqual(self.post(f"/session/{self.session.token}/screens/3", b"png"), 204)
         self.assertEqual((self.root / "run/screens/3.png").read_bytes(), b"png")

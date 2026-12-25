@@ -20,7 +20,7 @@ POST /input                     act on the tablet, one JSON object per line:
     {"stroke": [[x, y], ...], "tool": "pen"}
     {"tool": "finger", "phase": "down"|"move"|"up", "x": x, "y": y, "time": ms}
     {"text": "hello"} or {"key": "Enter"}
-Coordinates are window pixels; /status names the window's size.
+Coordinates are the screen's pixels; /status names its size as window.
 since is the n of the last line you have; wait holds the reply up to 30 s until there is more.
 """
 
@@ -75,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404 if self.path != "/input" else 413, HELP.encode())
         try:
             lines = self.rfile.read(size).splitlines()
-            events = [event for line in lines for event in control.translate(json.loads(line))]
+            events = control.translate_all([json.loads(line) for line in lines])
         except (ValueError, TypeError, IndexError) as error:
             return self.reply(400, f"{error}\n\n{HELP}".encode())
         if not self.server.session.control(events):

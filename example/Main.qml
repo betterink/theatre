@@ -5,8 +5,9 @@ Window {
     id: window
     required property AppState appState
     property int taps: 0
-    width: 640
-    height: 480
+    readonly property bool onTablet: Qt.platform.pluginName === "epaper"
+    width: onTablet ? Screen.width : 640
+    height: onTablet ? Screen.height : 480
     visible: true
     title: "Example"
     Greeting {

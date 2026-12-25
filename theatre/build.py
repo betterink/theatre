@@ -33,6 +33,8 @@ def cmake(source, folder, target, options, on, runner):
     script += 'cmake --build /build --parallel --target "$target"'
     mounts = ["-v", f"{source}:/workspace:ro", "-v", f"{NATIVE}:/theatre:ro", "-v", f"{folder}:/build"]
     command = ["docker", "run", "--rm", *mounts, IMAGE, "sh", "-c", script, "sh", target]
+    # The SDK replaces the certificate store that downloads need.
+    options.append("-DCMAKE_TLS_CAINFO=/etc/ssl/certs/ca-certificates.crt")
     runner([*command, "-S", "/workspace", "-DTHEATRE_DIR=/theatre", *options], check=True)
 
 
@@ -57,4 +59,8 @@ def build(project, on, runner=subprocess.run):
         binary = folder / (target.binary or project.build.binary)
     if not binary.is_file():
         sys.exit(f"the build did not produce {binary}")
+    # ELF header: 64-bit little-endian for machine 183, AArch64.
+    header = binary.read_bytes()[:20]
+    if on == "tablet" and (header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\xb7\x00"):
+        sys.exit(f"{binary} is not built for the tablet")
     return binary

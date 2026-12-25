@@ -88,17 +88,19 @@ def run_on_tablet(project, device, binary, connection, headless, variables, outp
     folder = f"{ROOT}/{project.name}"
     files = {f"{folder}/{name}": project.root / expand(source, variables) for name, source in project.files.items()}
     device.put(binary, f"{folder}/{binary.name}", "700")
+    sent = []
     try:
         for remote, source in files.items():
             device.put(source, remote)
+            sent.append(remote)
         env = connection | ({} if headless else TABLET_ENV) | environment(project, "tablet", variables)
-        device.start(f"{folder}/{binary.name}", env, [expand(arg, variables) for arg in project.args], headless)
-        device.follow(output)
+        args = [expand(arg, variables) for arg in project.args]
+        with device.running(f"{folder}/{binary.name}", env, args, headless):
+            device.hold(output)
     finally:
-        with uninterrupted():
-            device.stop()
-            if files:
-                device.run("rm", "-f", *files, check=False)
+        if sent:
+            with uninterrupted():
+                device.run("rm", "-f", *sent, check=False)
 
 
 def run_on_host(host, url, session):
@@ -124,7 +126,7 @@ def dev(project, args, runner, recording=None):
     with contextlib.suppress(KeyboardInterrupt), hooks(project, args.on, runner) as variables:
         env = environment(project, args.on, variables)
         session = None if args.no_record else sessions.create(project, args.on, args.headless, binary, env, recording)
-        with serving(project, host, args.port, session, recording) as url, output_of(session) as output:
+        with output_of(session) as output, serving(project, host, args.port, session, recording) as url:
             print(f"{project.name}: serving {url}, Ctrl-C to stop", file=sys.stderr)
             if session:
                 viewer = Viewer(session, args.viewer_port)
@@ -159,9 +161,10 @@ def deploy(project, args, runner):
         device.check_free()
     binary = build.build(project, "tablet", runner)
     folder = f"{ROOT}/apps/{project.name}"
-    device.put(binary, f"{folder}/{project.name}", "700")
+    device.put(binary, f"{folder}/.next/{project.name}", "700")
     if project.app:
-        device.put_folder(project.served()[0], f"{folder}/app")
+        device.put_folder(project.served()[0], f"{folder}/.next/app")
+    device.install(folder, [project.name, *(["app"] if project.app else [])])
     print(f"installed {folder} on {device.address}")
     if not args.no_start:
         launch(project, device)

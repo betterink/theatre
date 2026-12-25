@@ -9,7 +9,10 @@
 #include <QtNetwork/QTcpSocket>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQuick/QQuickWindow>
+#include <atomic>
+#include <chrono>
 #include <optional>
+#include <thread>
 #include "Recorder.h"
 
 namespace {
@@ -98,6 +101,8 @@ int main(int argc, char **argv) {
         return 1;
 
     window.setWidth(300);
+    QKeyEvent key(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &key);
     QElapsedTimer held;
     held.start();
     while (held.elapsed() < 600)
@@ -109,6 +114,18 @@ int main(int argc, char **argv) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
     if (!check("a screen after the pen lifts", server.last("screen")["screen"] == 2)) return 1;
 
+    std::atomic_bool working = true;
+    std::thread worker([&working] {
+        while (working) {
+            theatre::event("busy");
+            std::this_thread::sleep_for(std::chrono::microseconds(20));
+        }
+    });
+    {
+        const theatre::Recorder second(engine, QUrl("http://127.0.0.1:9/session/abc/"));
+        qWarning("two recorders");
+    }
+
     constexpr int points = 5000;
     QElapsedTimer clock;
     clock.start();
@@ -117,6 +134,8 @@ int main(int argc, char **argv) {
     qInfo() << "microseconds per event" << double(clock.nsecsElapsed()) / 1000 / points;
     qWarning("a warning");
     recorder.reset();
+    working = false;
+    worker.join();
     if (!wait("log")) return 1;
     if (!check("log text", server.last("log")["text"] == "a warning")) return 1;
     qsizetype costs = 0;

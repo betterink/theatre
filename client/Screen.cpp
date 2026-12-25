@@ -1,7 +1,5 @@
 #include "Screen.h"
-#include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
-#include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
 #include <chrono>
 #include <utility>
@@ -13,25 +11,6 @@ namespace theatre {
 namespace {
 constexpr std::chrono::milliseconds quiet(300);
 constexpr std::chrono::seconds farewell(1);
-
-// The visible scroll areas, which show the part of the page on screen.
-void addScrollAreas(const QQuickItem *item, QJsonArray &areas) {
-    if (!item->isVisible()) return;
-    if (item->inherits("QQuickFlickable")) {
-        const QPointF at = item->mapToScene({0, 0});
-        areas << QJsonObject{{"name", item->objectName()},
-                             {"x", at.x()},
-                             {"y", at.y()},
-                             {"width", item->width()},
-                             {"height", item->height()},
-                             {"contentX", item->property("contentX").toDouble()},
-                             {"contentY", item->property("contentY").toDouble()},
-                             {"contentWidth", item->property("contentWidth").toDouble()},
-                             {"contentHeight", item->property("contentHeight").toDouble()}};
-    }
-    for (const QQuickItem *child : item->childItems())
-        addScrollAreas(child, areas);
-}
 } // namespace
 
 Screen::Screen(Recorder &recorder, const QUrl &endpoint) : m_recorder(recorder), m_sender(new Sender(endpoint)) {
@@ -62,8 +41,9 @@ void Screen::watch(QQuickWindow *window) {
     });
 }
 
-void Screen::input(bool down) {
-    m_down = down;
+void Screen::input(const QString &device, bool down) {
+    if (down) m_down.insert(device);
+    else m_down.remove(device);
     if (m_changed) m_quiet.start();
 }
 
@@ -75,17 +55,18 @@ void Screen::replay() {
 }
 
 void Screen::grabChange() {
-    if (m_replaying || m_down || m_sending || !m_window || !m_window->isVisible()) return;
+    if (m_replaying || !m_down.isEmpty() || m_sending || !m_window || !m_window->isVisible()) return;
     m_changed = false;
     grab(m_number + 1);
 }
 
 void Screen::grab(int number) {
-    QImage image = m_window->grabWindow();
+    // A shared image would cut the app off from the panel.
+    QImage image = m_window->grabWindow().copy();
     if (image.isNull()) return;
-    QJsonArray areas;
-    addScrollAreas(m_window->contentItem(), areas);
-    m_recorder.record("screen", {{"screen", number}, {"scroll", areas}});
+    // On e-paper the image covers the screen, whatever the window's size.
+    const QSizeF size = image.deviceIndependentSize();
+    m_recorder.record("screen", {{"screen", number}, {"width", size.width()}, {"height", size.height()}});
     m_number = number;
     m_sending = true;
     QMetaObject::invokeMethod(

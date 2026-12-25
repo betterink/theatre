@@ -2,7 +2,6 @@ import contextlib
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 from theatre import cli, pairing, session, tablet
 
 HOST = ROOT / "build/host/theatre-host"
+CODE = "123456"
 MAIN = """import QtQuick
 Item {
     Label { id: label }
@@ -38,21 +38,25 @@ class PairingTest(unittest.TestCase):
         (self.root / "app/Main.qml").write_text(MAIN)
         self.label("first")
         env = {"HOME": str(self.root), "THEATRE_LISTEN": "127.0.0.1", "QT_QPA_PLATFORM": "offscreen"}
-        env |= {"QT_FORCE_STDERR_LOGGING": "1"}
+        env |= {"QT_FORCE_STDERR_LOGGING": "1", "THEATRE_TEST_CODE": CODE}
         self.host = subprocess.Popen([HOST], env=os.environ | env, stderr=subprocess.PIPE, text=True)
         self.addCleanup(self.host.stderr.close)
         self.addCleanup(self.host.wait)
         self.addCleanup(self.host.kill)
-        self.code = self.next_code()
+        deadline = time.monotonic() + 10
+        while not self.listening():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
 
     def label(self, text):
         (self.root / "app/Label.qml").write_text(f'import QtQuick\nText {{ text: "{text}" }}\n')
 
-    def next_code(self):
-        for line in self.host.stderr:
-            if found := re.search(r"pairing code (\d{6})", line):
-                return found[1]
-        self.fail("the host ended")
+    def listening(self):
+        try:
+            pairing.Host("127.0.0.1").close()
+            return True
+        except OSError:
+            return False
 
     def pair(self, code):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -62,9 +66,8 @@ class PairingTest(unittest.TestCase):
         for _ in range(5):
             with self.assertRaisesRegex(SystemExit, "wrong code"):
                 self.pair("000000")
-        self.assertNotEqual(self.next_code(), self.code)
         with self.assertRaisesRegex(SystemExit, "wrong code"):
-            self.pair(self.code)
+            self.pair(CODE)
         self.assertEqual(tablet.settings(), {})
 
     def test_refuses_an_unpaired_computer_and_another_version(self):
@@ -74,7 +77,7 @@ class PairingTest(unittest.TestCase):
                 host.ask(**request)
 
     def test_dev_opens_reloads_and_ends_with_the_app(self):
-        self.pair(self.code)
+        self.pair(CODE)
         self.assertEqual((self.root / "mac/settings.json").stat().st_mode & 0o777, 0o600)
         for _ in range(2):
             self.label("first")
@@ -96,7 +99,7 @@ class PairingTest(unittest.TestCase):
         self.assertIn("reload", [json.loads(line)["type"] for line in events.read_text().splitlines()])
 
     def test_the_app_closes_when_the_computer_goes_away(self):
-        self.pair(self.code)
+        self.pair(CODE)
         for _ in range(2):
             host = pairing.paired_host()
             pairing.open_app(host, "http://127.0.0.1:9/", "")

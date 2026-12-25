@@ -12,7 +12,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from theatre import build, cli, project, replay, session, tablet
+from theatre import build, cli, dev, project, replay, session, tablet
 
 EXAMPLE = ROOT / "build/example/example"
 
@@ -123,6 +123,37 @@ class ReplayTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "may start paid services"):
             cli.main(["replay", "--project", str(folder)])
         self.assertFalse(os.path.exists(folder / "started"))
+
+
+class ReportTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def test_fails_when_a_screen_was_never_compared(self):
+        run = session.Session(self.root / "run", {}, [])
+        self.addCleanup(run.close)
+        run.add({"type": "replayed", "steps": 2, "problem": ""})
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as ended:
+            replay.report(mock.Mock(images={1: None}), run)
+        self.assertEqual(ended.exception.code, 1)
+        self.assertIn("not compared: screens 1", output.getvalue())
+
+    def test_the_stand_in_wins_over_every_target(self):
+        (self.root / "ui").mkdir()
+        (self.root / "theatre.toml").write_text(
+            'name = "notes"\napp = "ui"\n[env]\nURL = "live"\n[tablet.env]\nURL = "live"\n'
+            '[mac.env]\nURL = "live"\n[replay.env]\nURL = "stand-in"\n'
+        )
+        (self.root / "run").mkdir()
+        (self.root / "run/details.json").write_text(json.dumps({"on": "mac", "headless": True}))
+        (self.root / "run/events.jsonl").touch()
+        for on in "tablet", "mac":
+            with mock.patch.object(replay, "find", return_value=self.root / "run"):
+                with mock.patch.object(dev, "dev", return_value=None) as run, self.subTest(on):
+                    with self.assertRaisesRegex(SystemExit, "interrupted"):
+                        cli.main(["replay", "--project", str(self.root), "--on", on])
+                    self.assertEqual(dev.environment(run.call_args[0][0], on, {}), {"URL": "stand-in"})
 
 
 if __name__ == "__main__":

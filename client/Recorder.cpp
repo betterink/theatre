@@ -135,8 +135,9 @@ Q_COREAPP_STARTUP_FUNCTION(registerTypes)
 } // namespace
 
 void event(const QString &name, const QVariantMap &data) {
-    if (Recorder *recorder = Recorder::current())
-        recorder->record("app", {{"name", name}, {"data", QJsonObject::fromVariantMap(data)}});
+    const QJsonObject event{{"name", name}, {"data", QJsonObject::fromVariantMap(data)}};
+    const QMutexLocker lock(&activeMutex);
+    if (active) active->record("app", event);
 }
 
 Recorder::Recorder(QQmlApplicationEngine &engine, const QUrl &endpoint)
@@ -145,10 +146,13 @@ Recorder::Recorder(QQmlApplicationEngine &engine, const QUrl &endpoint)
     connect(&m_thread, &QThread::finished, m_sender, &QObject::deleteLater);
     m_thread.start();
     {
+        // The first of several recorders gets the logs and app events.
         const QMutexLocker lock(&activeMutex);
-        active = this;
+        if (!active) {
+            active = this;
+            previousHandler = qInstallMessageHandler(handleMessage);
+        }
     }
-    previousHandler = qInstallMessageHandler(handleMessage);
     QJsonObject start{{"qt", qVersion()},
                       {"system", QSysInfo::prettyProductName()},
                       {"architecture", QSysInfo::currentCpuArchitecture()}};
@@ -167,10 +171,12 @@ Recorder::Recorder(QQmlApplicationEngine &engine, const QUrl &endpoint)
 }
 
 Recorder::~Recorder() {
-    qInstallMessageHandler(previousHandler);
     {
         const QMutexLocker lock(&activeMutex);
-        active = nullptr;
+        if (active == this) {
+            qInstallMessageHandler(previousHandler);
+            active = nullptr;
+        }
     }
     flush();
     QMetaObject::invokeMethod(m_sender, &Sender::close);
@@ -188,14 +194,12 @@ void Recorder::allowControl(QNetworkAccessManager &network) {
     m_remote = std::make_unique<Remote>(m_screen, network, m_endpoint);
 }
 
-Recorder *Recorder::current() { return active; }
-
 void Recorder::record(const char *type, QJsonObject event) {
     if (QThread::currentThread() == &m_thread) return;
     event["type"] = type;
+    const QMutexLocker lock(&m_mutex);
     event["t"] = double(m_clock.nsecsElapsed() / 1000) / 1000;
     const QByteArray line = QJsonDocument(event).toJson(QJsonDocument::Compact) + '\n';
-    const QMutexLocker lock(&m_mutex);
     if (m_lines.isEmpty())
         QMetaObject::invokeMethod(this, [this] { QTimer::singleShot(batch, this, &Recorder::flush); });
     m_lines += line;
@@ -216,7 +220,8 @@ bool Recorder::eventFilter(QObject *watched, QEvent *event) {
     } else if (const QJsonObject input = describe(*event, *static_cast<QWindow *>(watched)); !input.isEmpty()) {
         if (m_player && event->spontaneous()) return true;
         record("input", input);
-        m_screen.input(isDown(*event));
+        // The pen or finger behind a synthesized event is tracked itself.
+        if (!input["synthesized"].toBool()) m_screen.input(input["input"].toString(), isDown(*event));
     }
     return false;
 }

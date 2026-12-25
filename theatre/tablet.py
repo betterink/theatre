@@ -8,10 +8,12 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 
 from theatre.build import HOME
 
-SSH = ["ssh", "-o", "ConnectTimeout=8"]
+OPTIONS = "ConnectTimeout=8", "ConnectionAttempts=1", "ServerAliveInterval=10", "ServerAliveCountMax=3"
+SSH = ["ssh", *(part for option in OPTIONS for part in ("-o", option))]
 UNIT = "theatre"
 ROOT = "/home/root/theatre"
 USB = "10.11.99.1"
@@ -26,8 +28,11 @@ DISPLAY = [
 FOLLOW = f"""run=$(systemctl show -p InvocationID --value {UNIT})
 [ -n "$run" ] || {{ journalctl -u {UNIT} -n 50 -o cat; exit; }}
 journalctl -f -n all -o cat _SYSTEMD_INVOCATION_ID=$run + UNIT={UNIT}.service INVOCATION_ID=$run & journal=$!
-while systemctl is-active --quiet {UNIT}; do sleep 1; done
+while systemctl is-active --quiet {UNIT}; do %s; done
 sleep 1; kill $journal"""
+WATCH = FOLLOW % "sleep 1"
+# Stops the app when the Mac has been silent for a minute, so the display always comes back.
+HOLD = FOLLOW % f"read -t 60 beat || systemctl stop {UNIT}"
 
 
 def settings():
@@ -113,8 +118,53 @@ class Tablet:
     def stop(self):
         self.run("systemctl", "stop", UNIT, check=False)
 
-    def follow(self, output=None):
-        self.runner([*SSH, self.address, FOLLOW], check=False, stdout=output, stderr=output)
+    def follow(self):
+        self.runner([*SSH, self.address, WATCH], check=False)
+
+    def hold(self, output=None):
+        """Follows the app's log and keeps the app running until this process ends."""
+        reader, writer = os.pipe()
+        ended = threading.Event()
+
+        def beat():
+            with contextlib.suppress(OSError):
+                while not ended.wait(1):
+                    os.write(writer, b"\n")
+
+        thread = threading.Thread(target=beat, daemon=True)
+        thread.start()
+        try:
+            self.runner([*SSH, self.address, HOLD], check=False, stdin=reader, stdout=output, stderr=output)
+        finally:
+            ended.set()
+            os.close(reader)
+            thread.join()
+            os.close(writer)
+
+    @contextlib.contextmanager
+    def running(self, binary, env, args=(), headless=False):
+        """Runs the app, and stops it only if this call started it."""
+        try:
+            self.start(binary, env, args, headless)
+        except subprocess.CalledProcessError:
+            raise
+        except BaseException:
+            self.stop()
+            raise
+        try:
+            yield
+        finally:
+            self.stop()
+
+    def install(self, folder, names):
+        """Swaps in the names staged in folder/.next. A failure restores the old ones."""
+        script = f"""cd {shlex.quote(folder)} && rm -rf .previous && mkdir .previous || exit 1
+restore() {{ for name in {shlex.join(names)}; do
+[ ! -e ".previous/$name" ] || {{ rm -rf "$name"; mv ".previous/$name" "$name"; }}; done; exit 1; }}
+for name in {shlex.join(names)}; do
+[ ! -e "$name" ] || mv "$name" .previous/ || restore
+mv ".next/$name" "$name" || restore; done"""
+        self.runner([*SSH, self.address, script], check=True)
 
 
 @contextlib.contextmanager
@@ -124,9 +174,12 @@ def tablet(args, url, runner):
     device.check_free()
     device.put(args.binary, binary, "700")
     env = dict(variable.split("=", 1) for variable in args.env)
-    device.start(binary, {"THEATRE_SERVER": url} | env, args.app_args, args.headless)
-    print(f"logs: theatre logs --tablet {args.ssh}", file=sys.stderr)
+    holding = threading.Thread(target=device.hold, args=(subprocess.DEVNULL,), daemon=True)
     try:
-        yield
+        with device.running(binary, {"THEATRE_SERVER": url} | env, args.app_args, args.headless):
+            holding.start()
+            print(f"logs: theatre logs --tablet {args.ssh}", file=sys.stderr)
+            yield
     finally:
-        device.stop()
+        if holding.ident:
+            holding.join()

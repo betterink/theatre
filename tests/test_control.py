@@ -21,12 +21,12 @@ EXAMPLE = ROOT / "build/example/example"
 
 class TranslateTest(unittest.TestCase):
     def test_a_stroke_goes_down_moves_and_lifts(self):
-        events = control.translate({"tool": "pen", "stroke": [[1, 2], [3, 4]]})
+        events = control.translate({"tool": "pen", "stroke": [[1, 2], [3, 4]]}, 0)
         self.assertEqual([(e["event"], e["x"], e["buttons"]) for e in events], [(92, 1, 1), (87, 3, 1), (93, 3, 0)])
         self.assertEqual({e["tool"] for e in events}, {4})
 
     def test_text_uses_upper_case_key_codes(self):
-        press, release = control.translate({"text": "a"})
+        press, release = control.translate({"text": "a"}, 0)
         self.assertEqual((press["key"], press["text"], press["event"], release["event"]), (65, "a", 6, 7))
 
     def test_rejects_messages_that_make_no_sense(self):
@@ -35,7 +35,14 @@ class TranslateTest(unittest.TestCase):
             good | change for change in ({"x": 1e9}, {"y": None}, {"phase": "held"}, {"tool": "nose"}, {"pressure": 2})
         ):
             with self.subTest(bad), self.assertRaises((ValueError, TypeError, IndexError)):
-                control.translate(bad)
+                control.translate(bad, 0)
+
+
+    def test_messages_sent_together_follow_each_other(self):
+        tap = {"tap": [1, 1]}
+        times = [event["time"] for event in control.translate_all([tap, tap, {"text": "a"}])]
+        self.assertEqual(times, sorted(times))
+        self.assertGreater(times[2], times[1])
 
 
 class ControlTest(unittest.TestCase):
@@ -93,14 +100,15 @@ class ControlTest(unittest.TestCase):
             self.port = viewers[0].server_port
             self.wait(lambda: self.status()["controllable"] and self.status()["window"])
             self.assertEqual(self.status()["window"], [640, 480])
+            self.wait(lambda: self.status()["screen"])
+            before = self.status()["screen"]
             stroke = {"tool": "pen", "stroke": [[100, 100], [140, 100], [180, 100]]}
             body = "\n".join(json.dumps(each) for each in ({"tap": [50, 60]}, stroke, {"text": "a"}))
             self.assertEqual(self.request("POST", "/input", body)[0], 204)
             self.wait(lambda: "key a" in self.activity())
             for line in "finger tap at 50,60", "tapped {'taps': 1}", "pen from 100,100 to 180,100, 4 points":
                 self.assertRegex(self.activity(), re.escape(line))
-            before = self.status()["screen"]
-            self.wait(lambda: self.status()["screen"] > before or before > 1)
+            self.wait(lambda: self.status()["screen"] > before)
             process[0].terminate()
             app.join(10)
 

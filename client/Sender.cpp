@@ -6,12 +6,19 @@
 #include <QtCore/QThread>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
+#include <chrono>
 #include <utility>
 
 namespace theatre {
 
+namespace {
+constexpr qsizetype largestBacklog = 16 * 1024 * 1024;
+constexpr std::chrono::seconds patience(10);
+} // namespace
+
 void Sender::send(const QByteArray &lines) {
-    m_pending += lines;
+    if (m_pending.size() + lines.size() > largestBacklog) m_lost += lines.size();
+    else m_pending += lines;
     if (!m_busy) next();
 }
 
@@ -25,6 +32,7 @@ QNetworkReply *Sender::post(const QString &path, const char *type, const QByteAr
     if (!m_network) m_network = new QNetworkAccessManager(this);
     QNetworkRequest request(m_endpoint.resolved(QUrl(path)));
     request.setHeader(QNetworkRequest::ContentTypeHeader, type);
+    request.setTransferTimeout(patience);
     QNetworkReply *reply = m_network->post(request, body);
     connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
     return reply;
@@ -53,8 +61,9 @@ void Sender::sendScreen(int number, const QImage &image) {
 }
 
 void Sender::compare(int number, const QImage &image) {
-    QNetworkReply *reply =
-        m_network->get(QNetworkRequest(m_endpoint.resolved(QUrl("screens/" + QString::number(number)))));
+    QNetworkRequest request(m_endpoint.resolved(QUrl("screens/" + QString::number(number))));
+    request.setTransferTimeout(patience);
+    QNetworkReply *reply = m_network->get(request);
     connect(reply, &QNetworkReply::finished, this, [this, reply, number, image] {
         reply->deleteLater();
         const QImage recorded = QImage::fromData(reply->readAll()).convertToFormat(QImage::Format_RGB32);
