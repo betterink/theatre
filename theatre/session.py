@@ -128,7 +128,7 @@ def git(root, *command):
     return result.stdout if result.returncode == 0 else b""
 
 
-def create(project, on, headless, binary, env):
+def create(project, on, headless, binary, env, recording=None):
     folder = HOME / "sessions" / project.name / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     details = {
         "project": project.name,
@@ -137,6 +137,7 @@ def create(project, on, headless, binary, env):
         "commit": git(project.root, "rev-parse", "HEAD").decode().strip(),
         "binary": hashlib.sha256(Path(binary).read_bytes()).hexdigest() if binary else "paired host",
         "args": project.args,
+        "replays": str(recording.folder) if recording else "",
         "env": sorted(env),
     }
     session = Session(folder, details, [value for name, value in env.items() if SECRET.search(name)])

@@ -1,5 +1,8 @@
 #include "Sender.h"
 #include <QtCore/QBuffer>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QThread>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
@@ -28,7 +31,7 @@ QNetworkReply *Sender::post(const QString &path, const char *type, const QByteAr
 }
 
 void Sender::sendScreen(int number, const QImage &image) {
-    if (image == m_screen) {
+    if (image == m_screen && !m_comparing) {
         send(QByteArray("{\"type\":\"image\",\"screen\":%1,\"as\":%2}\n")
                  .replace("%1", QByteArray::number(number))
                  .replace("%2", QByteArray::number(m_screenNumber)));
@@ -44,6 +47,37 @@ void Sender::sendScreen(int number, const QImage &image) {
             m_screen = image;
             m_screenNumber = number;
         }
+        if (m_comparing) compare(number, image);
+        else next();
+    });
+}
+
+void Sender::compare(int number, const QImage &image) {
+    QNetworkReply *reply =
+        m_network->get(QNetworkRequest(m_endpoint.resolved(QUrl("screens/" + QString::number(number)))));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, number, image] {
+        reply->deleteLater();
+        const QImage recorded = QImage::fromData(reply->readAll()).convertToFormat(QImage::Format_RGB32);
+        const QImage now = image.convertToFormat(QImage::Format_RGB32);
+        QJsonObject result{{"type", "compared"}, {"screen", number}};
+        if (recorded.size() != now.size()) {
+            result["problem"] = recorded.isNull() ? "no recorded screen" : "another size";
+        } else {
+            qint64 different = 0;
+            QRect area;
+            for (int y = 0; y < now.height(); ++y) {
+                const auto *a = reinterpret_cast<const QRgb *>(recorded.constScanLine(y));
+                const auto *b = reinterpret_cast<const QRgb *>(now.constScanLine(y));
+                for (int x = 0; x < now.width(); ++x) {
+                    if (a[x] == b[x]) continue;
+                    ++different;
+                    area |= QRect(x, y, 1, 1);
+                }
+            }
+            result["different"] = different;
+            result["area"] = QJsonArray{area.x(), area.y(), area.width(), area.height()};
+        }
+        m_pending += QJsonDocument(result).toJson(QJsonDocument::Compact) + '\n';
         next();
     });
 }

@@ -6,12 +6,15 @@
 #include <QtCore/QThread>
 #include <QtCore/QUrl>
 #include <QtCore/QVariantMap>
+#include <memory>
 #include "Screen.h"
 
+class QNetworkAccessManager;
 class QQmlApplicationEngine;
 
 namespace theatre {
 
+class Player;
 class Sender;
 
 // Records an app event. Does nothing outside a recorded session.
@@ -26,6 +29,8 @@ public:
     ~Recorder() override;
     static Recorder *current();
     void record(const char *type, QJsonObject event);
+    // Repeats the session the server replays, then quits the app.
+    void replay(QNetworkAccessManager &network);
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 private:
@@ -34,6 +39,8 @@ private:
     QThread m_thread;
     Sender *m_sender;
     Screen m_screen;
+    const QUrl m_endpoint;
+    std::unique_ptr<Player> m_player;
     QMutex m_mutex;
     QByteArray m_lines;
 };

@@ -59,10 +59,12 @@ def environment(project, on, variables):
 
 
 @contextlib.contextmanager
-def serving(project, host, port, session):
+def serving(project, host, port, session, recording=None):
     modules = [(uri.replace(".", "/"), folder) for uri, folder in zip(project.modules, project.served())]
     app = project.served()[0] if project.app else None
-    with Server(modules, (host, port), app, quiet=True, session=session) as server:
+    if recording:
+        modules, app = recording.serve(modules, app)
+    with Server(modules, (host, port), app, quiet=True, session=session, recording=recording) as server:
         thread = threading.Thread(target=server.serve_forever, args=(POLL,), daemon=True)
         thread.start()
         try:
@@ -109,9 +111,10 @@ def run_on_host(host, url, session):
         session.print_log(seen, wait=0)
 
 
-def dev(project, args, runner):
+def dev(project, args, runner, recording=None):
     on_tablet = args.on == "tablet"
-    paired = pairing.paired_host() if on_tablet and project.app and not (args.tablet or args.headless) else None
+    pairable = on_tablet and project.app and not (args.tablet or args.headless or recording)
+    paired = pairing.paired_host() if pairable else None
     host = args.host or (paired.address if paired else "127.0.0.1")
     if on_tablet and not paired:
         device = Tablet(choose(args.tablet), runner)
@@ -120,8 +123,8 @@ def dev(project, args, runner):
     binary = None if paired else build.build(project, args.on, runner)
     with contextlib.suppress(KeyboardInterrupt), hooks(project, args.on, runner) as variables:
         env = environment(project, args.on, variables)
-        session = None if args.no_record else sessions.create(project, args.on, args.headless, binary, env)
-        with serving(project, host, args.port, session) as url, output_of(session) as output:
+        session = None if args.no_record else sessions.create(project, args.on, args.headless, binary, env, recording)
+        with serving(project, host, args.port, session, recording) as url, output_of(session) as output:
             print(f"{project.name}: serving {url}, Ctrl-C to stop", file=sys.stderr)
             if session:
                 viewer = Viewer(session, args.viewer_port)
@@ -130,6 +133,7 @@ def dev(project, args, runner):
                 if args.open:
                     webbrowser.open(viewer.url)
             connection = {"THEATRE_SERVER": url} | ({"THEATRE_SESSION": session.token} if session else {})
+            connection |= {"THEATRE_REPLAY": "1"} if recording else {}
             if paired:
                 with contextlib.closing(paired):
                     run_on_host(paired, url, session)
@@ -137,6 +141,7 @@ def dev(project, args, runner):
                 run_on_tablet(project, device, binary, connection, args.headless, variables, output)
             else:
                 run_on_mac(project, binary, connection, args.headless, variables, runner, output)
+        return session
 
 
 @contextlib.contextmanager

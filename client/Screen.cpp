@@ -43,7 +43,7 @@ Screen::Screen(Recorder &recorder, const QUrl &endpoint) : m_recorder(recorder),
     });
     m_quiet.setSingleShot(true);
     m_quiet.setInterval(quiet);
-    connect(&m_quiet, &QTimer::timeout, this, &Screen::grab);
+    connect(&m_quiet, &QTimer::timeout, this, &Screen::grabChange);
     m_thread.start(QThread::LowestPriority);
 }
 
@@ -67,18 +67,29 @@ void Screen::input(bool down) {
     if (m_changed) m_quiet.start();
 }
 
-void Screen::grab() {
-    if (m_down || m_sending || !m_window || !m_window->isVisible()) return;
+QQuickWindow *Screen::window() const { return m_window; }
+
+void Screen::replay() {
+    m_replaying = true;
+    QMetaObject::invokeMethod(m_sender, [sender = m_sender] { sender->compareScreens(); });
+}
+
+void Screen::grabChange() {
+    if (m_replaying || m_down || m_sending || !m_window || !m_window->isVisible()) return;
     m_changed = false;
+    grab(m_number + 1);
+}
+
+void Screen::grab(int number) {
     QImage image = m_window->grabWindow();
     if (image.isNull()) return;
     QJsonArray areas;
     addScrollAreas(m_window->contentItem(), areas);
-    m_recorder.record("screen", {{"screen", ++m_number}, {"scroll", areas}});
+    m_recorder.record("screen", {{"screen", number}, {"scroll", areas}});
+    m_number = number;
     m_sending = true;
-    QMetaObject::invokeMethod(m_sender, [sender = m_sender, number = m_number, image = std::move(image)] {
-        sender->sendScreen(number, image);
-    });
+    QMetaObject::invokeMethod(
+        m_sender, [sender = m_sender, number, image = std::move(image)] { sender->sendScreen(number, image); });
 }
 
 } // namespace theatre

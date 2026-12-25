@@ -12,6 +12,7 @@
 #include <QtQuick/QQuickWindow>
 #include <chrono>
 #include <utility>
+#include "Player.h"
 #include "Sender.h"
 
 namespace theatre {
@@ -138,7 +139,7 @@ void event(const QString &name, const QVariantMap &data) {
 }
 
 Recorder::Recorder(QQmlApplicationEngine &engine, const QUrl &endpoint)
-    : m_clock(started()), m_sender(new Sender(endpoint)), m_screen(*this, endpoint) {
+    : m_clock(started()), m_sender(new Sender(endpoint)), m_screen(*this, endpoint), m_endpoint(endpoint) {
     m_sender->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, m_sender, &QObject::deleteLater);
     m_thread.start();
@@ -159,6 +160,7 @@ Recorder::Recorder(QQmlApplicationEngine &engine, const QUrl &endpoint)
     connect(&engine, &QQmlApplicationEngine::objectCreated, this, [this](QObject *root) {
         record("loaded", {{"ok", root != nullptr}});
         if (auto *window = qobject_cast<QQuickWindow *>(root)) m_screen.watch(window);
+        if (m_player) m_player->loaded();
     });
     QCoreApplication::instance()->installEventFilter(this);
 }
@@ -174,6 +176,11 @@ Recorder::~Recorder() {
     if (m_thread.wait(farewell)) return;
     m_thread.quit();
     m_thread.wait();
+}
+
+void Recorder::replay(QNetworkAccessManager &network) {
+    m_screen.replay();
+    m_player = std::make_unique<Player>(*this, m_screen, network, m_endpoint);
 }
 
 Recorder *Recorder::current() { return active; }
@@ -202,6 +209,7 @@ bool Recorder::eventFilter(QObject *watched, QEvent *event) {
         const QSize size = static_cast<QResizeEvent *>(event)->size();
         record("window", {{"width", size.width()}, {"height", size.height()}});
     } else if (const QJsonObject input = describe(*event, *static_cast<QWindow *>(watched)); !input.isEmpty()) {
+        if (m_player && event->spontaneous()) return true;
         record("input", input);
         m_screen.input(isDown(*event));
     }

@@ -17,7 +17,10 @@ Session::Session(QQmlApplicationEngine &engine, const QUrl &server, const QStrin
     for (QString module : modules)
         m_roots << qmlRoot + module.replace('.', '/') + '/';
     m_engine.addUrlInterceptor(this);
-    if (!session.isEmpty()) m_recorder.emplace(m_engine, QUrl(m_server + "session/" + session + "/"));
+    if (!session.isEmpty()) {
+        m_recorder.emplace(m_engine, QUrl(m_server + "session/" + session + "/"));
+        if (qEnvironmentVariableIsSet("THEATRE_REPLAY")) m_recorder->replay(*m_engine.networkAccessManager());
+    }
     connect(&m_engine, &QQmlApplicationEngine::objectCreated, this, [this] {
         if (std::exchange(m_state, State::Idle) == State::Stale)
             QMetaObject::invokeMethod(this, &Session::reload, Qt::QueuedConnection);
