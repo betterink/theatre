@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>theatre</title>
+<style>
+:root { color-scheme: light dark; --line: color-mix(in srgb, CanvasText 18%, Canvas); --dim: color-mix(in srgb, CanvasText 62%, Canvas); }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(20rem, 28rem);
+  grid-template-rows: auto minmax(0, 1fr); font: 14px/1.45 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+header { grid-column: 1 / -1; display: flex; gap: 1rem; align-items: baseline; padding: .6rem 1rem; border-bottom: 1px solid var(--line); }
+h1 { font-size: 1rem; margin: 0; }
+#state { color: var(--dim); }
+#stage { display: grid; place-items: center; padding: 1rem; min-height: 0; }
+#stage img { max-width: 100%; max-height: 100%; min-height: 0; border: 1px solid var(--line); background: #fff; }
+#stage p { color: var(--dim); }
+[hidden] { display: none !important; }
+aside { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+label { padding: .6rem 1rem; border-bottom: 1px solid var(--line); }
+ol { list-style: none; margin: 0; padding: .4rem 0; overflow: auto; flex: 1; }
+li { display: grid; grid-template-columns: 4.5rem 1fr; gap: .6rem; padding: .15rem 1rem; overflow-wrap: anywhere; }
+li time { color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; }
+li.log { font-family: ui-monospace, monospace; font-size: 12px; }
+li.app, li.reload { font-weight: 600; }
+ol.quiet li.log { display: none; }
+@media (max-width: 50rem) { body { grid-template-columns: 1fr; grid-template-rows: auto 1fr 1fr; } aside { border-left: 0; border-top: 1px solid var(--line); } }
+</style>
+<header><h1 id="project">theatre</h1><span id="state" role="status">Waiting for the app</span></header>
+<main id="stage"><p id="empty">No screen yet</p><img id="screen" alt="The app's current screen" hidden></main>
+<aside><label><input type="checkbox" id="logs" checked> Show log</label><ol id="activity" aria-label="Activity"></ol></aside>
+<script>
+const get = id => document.getElementById(id);
+const list = get("activity"), image = get("screen");
+get("logs").onchange = event => list.classList.toggle("quiet", !event.target.checked);
+function show(line) {
+  if (line.type === "image") {
+    image.src = `/screens/${line.text.split(" ")[1]}.png`;
+    image.hidden = false;
+    get("empty").hidden = true;
+    return;
+  }
+  const item = document.createElement("li"), time = document.createElement("time"), text = document.createElement("span");
+  item.className = line.type;
+  time.textContent = line.at.toFixed(1) + " s";
+  text.textContent = line.text;
+  item.append(time, text);
+  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  list.append(item);
+  if (atEnd) list.scrollTop = list.scrollHeight;
+}
+async function follow() {
+  const details = await (await fetch("/status")).json();
+  get("project").textContent = document.title = details.project;
+  for (let since = 0; ;) {
+    const body = await (await fetch(`/activity?since=${since}&wait=25`)).text();
+    get("state").textContent = `Live on the ${details.on}`;
+    for (const line of body.split("\n").filter(Boolean).map(JSON.parse)) { show(line); since = line.n; }
+  }
+}
+follow().catch(() => { get("state").textContent = "Ended. Start theatre dev again and reload this page."; });
+</script>
+</html>
