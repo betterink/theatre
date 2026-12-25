@@ -32,7 +32,9 @@ def app_qmldir(directory):
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, modules, address, app=None, debounce=0.2, keepalive=15, quiet=False, session=None):
+    def __init__(
+        self, modules, address, app=None, debounce=0.2, keepalive=15, quiet=False, session=None, recording=None
+    ):
         super().__init__(address, Handler)
         self.modules = sorted(modules, key=lambda module: len(module[0]), reverse=True)
         self.app = app
@@ -41,6 +43,8 @@ class Server(ThreadingHTTPServer):
         self.keepalive = keepalive
         self.quiet = quiet
         self.session = session
+        self.recording = recording
+        self.restore = None
         self.files = snapshot(self.roots)
         self.reload_at = None
         self.boot = time.time_ns()
@@ -53,16 +57,25 @@ class Server(ThreadingHTTPServer):
             self.session.keep_version(self.reloads, self.roots)
 
     def service_actions(self):
+        if self.recording:
+            if self.restore is not None:
+                version, self.restore = self.restore, None
+                self.recording.restore(version, self.roots)
+                self.notify(version)
+            return
         files = snapshot(self.roots)
         if files != self.files:
             self.files, self.reload_at = files, time.monotonic() + self.debounce
         elif self.reload_at and time.monotonic() >= self.reload_at:
             self.reload_at = None
-            with self.changed:
-                self.reloads += 1
-                self.keep_version()
-                print(f"reload {self.reloads}", file=sys.stderr)
-                self.changed.notify_all()
+            self.notify(self.reloads + 1)
+
+    def notify(self, version):
+        with self.changed:
+            self.reloads = version
+            self.keep_version()
+            print(f"reload {self.reloads}", file=sys.stderr)
+            self.changed.notify_all()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -70,6 +83,8 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(self.path.partition("?")[0])
         if path == "/events":
             return self.events()
+        if self.server.recording and (name := self.session_path()):
+            return self.get_recorded(name)
         for prefix, root in self.server.modules:
             if path.startswith(f"/{prefix}/"):
                 qmldir = f"prefer :/qt/qml/{prefix}/\n"
@@ -78,16 +93,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.get_file(self.server.app, PurePosixPath(path.removeprefix("/app/")), app_qmldir)
         self.reply(404)
 
+    def get_recorded(self, name):
+        recording, (kind, _, number) = self.server.recording, name.partition("/")
+        if name == "replay":
+            return self.reply(200, recording.script(), "application/x-ndjson")
+        screen = recording.screen(int(number)) if kind == "screens" and number.isdigit() else None
+        self.reply(200, screen.read_bytes(), "image/png") if screen else self.reply(404)
+
     def do_POST(self):
         name = self.session_path() or ""
         kind, _, number = name.partition("/")
         size = int(self.headers.get("Content-Length") or 0)
-        if name != "events" and not (kind == "screens" and number.isdigit()) or size > LARGEST_POST:
+        numbered = ("screens", "versions") if self.server.recording else ("screens",)
+        if name != "events" and not (kind in numbered and number.isdigit()) or size > LARGEST_POST:
             self.close_connection = True
             return self.reply(413 if size > LARGEST_POST else 404)
         body = self.rfile.read(size)
         if kind == "screens":
             self.server.session.add_screen(int(number), body)
+            return self.reply(204)
+        if kind == "versions":
+            self.server.restore = int(number)
             return self.reply(204)
         try:
             events = [json.loads(line) for line in body.splitlines()]

@@ -20,14 +20,20 @@ public:
     ~Screen() override;
     void watch(QQuickWindow *window);
     void input(bool down);
+    // From now on takes pictures only when told to, and compares them with the recording's.
+    void replay();
+    void grab(int number);
+    bool isSending() const { return m_sending; }
+    QQuickWindow *window() const;
 private:
-    void grab();
+    void grabChange();
     Recorder &m_recorder;
     QThread m_thread;
     Sender *m_sender;
     QTimer m_quiet;
     QPointer<QQuickWindow> m_window;
     int m_number = 0;
+    bool m_replaying = false;
     bool m_down = false;
     bool m_changed = false;
     bool m_sending = false;

@@ -40,6 +40,15 @@ class Build:
 
 
 @dataclass
+class Replay:
+    """Replaces the project's own commands during a replay, which must not reach paid services."""
+
+    before: str = ""
+    after: str = ""
+    env: dict = field(default_factory=dict)
+
+
+@dataclass
 class Project:
     root: Path
     name: str
@@ -53,6 +62,7 @@ class Project:
     build: Build = field(default_factory=Build)
     tablet: Target = field(default_factory=Target)
     mac: Target = field(default_factory=Target)
+    replay: Replay = field(default_factory=Replay)
 
     def __post_init__(self):
         if not self.name or "/" in self.name or self.name.startswith((".", "-")):
@@ -75,7 +85,7 @@ def section(kind, name, values, **known):
         if key not in fields or key in known:
             sys.exit(f"{FILE}: unknown key {f'{name}.' if name else ''}{key}")
         default = fields[key].default_factory() if callable(fields[key].default_factory) else ""
-        if key not in ("build", "tablet", "mac") and not isinstance(value, type(default)):
+        if key not in ("build", "tablet", "mac", "replay") and not isinstance(value, type(default)):
             sys.exit(f"{FILE}: {f'{name}.' if name else ''}{key} must be a {type(default).__name__}")
     return kind(**known, **values)
 
@@ -90,7 +100,7 @@ def load(start):
     except tomllib.TOMLDecodeError as error:
         sys.exit(f"{root / FILE}: {error}")
     values.setdefault("name", root.name)
-    for name, kind in {"build": Build, "tablet": Target, "mac": Target}.items():
+    for name, kind in {"build": Build, "tablet": Target, "mac": Target, "replay": Replay}.items():
         values[name] = section(kind, name, values.get(name, {}))
     return section(Project, "", values, root=root)
 
