@@ -2,12 +2,16 @@ import contextlib
 import http.client
 import io
 import os
+import re
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import theatre
@@ -143,6 +147,105 @@ class CliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             os.symlink("loop", os.path.join(root, "loop"))
             self.assertEqual(theatre.snapshot([root]), {})
+
+    def test_run_defaults_to_the_rm_alias_and_the_display(self):
+        module = f"Example={Path(__file__).parent}"
+        args = theatre.parser().parse_args(["run", "--binary", "example", "--module", module])
+        defaults = args.ssh, args.host, args.port, args.headless, args.app_args
+        self.assertEqual(defaults, ("rm", "10.11.99.2", 8431, False, []))
+
+
+class RunTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.binary = self.root / "example"
+        self.binary.write_bytes(b"\x7fELF")
+        self.calls = []
+        self.active = False
+        self.broken = False
+
+    def runner(self, command, check):
+        self.calls.append(command)
+        if self.broken and command[-1].startswith("systemd-run"):
+            raise subprocess.CalledProcessError(1, command)
+        inactive = command[-1].startswith("systemctl is-active") and not self.active
+        return subprocess.CompletedProcess(command, 3 if inactive else 0)
+
+    def run_theatre(self, *extra, loop=KeyboardInterrupt):
+        argv = ["run", "--binary", str(self.binary), "--module", f"Example={self.root}"]
+        log = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        with mock.patch.object(theatre.Server, "serve_forever", side_effect=loop):
+            theatre.main(argv + ["--host", "127.0.0.1", "--port", "0", *extra], self.runner)
+        self.log = log.getvalue()
+        return re.search(r"serving (\S+)", self.log)[1]
+
+    def test_headless_runs_offscreen_and_leaves_xochitl_alone(self):
+        url = self.run_theatre("--headless")
+        self.assertEqual(
+            self.calls,
+            [
+                ["ssh", "rm", "systemctl is-active --quiet theatre"],
+                ["ssh", "rm", "mkdir -p /home/root/theatre/example"],
+                ["scp", str(self.binary), "rm:/home/root/theatre/example/example"],
+                [
+                    "ssh",
+                    "rm",
+                    f"systemd-run --collect --unit=theatre --property=TimeoutStopSec=10 --setenv=THEATRE_SERVER={url}"
+                    " --setenv=QML_DISABLE_DISK_CACHE=1 --setenv=HOME=/home/root --setenv=QT_QPA_PLATFORM=offscreen"
+                    " /home/root/theatre/example/example",
+                ],
+                ["ssh", "rm", "systemctl stop theatre"],
+            ],
+        )
+        self.assertIn("logs: ssh rm journalctl -u theatre -f", self.log)
+
+    def test_display_takes_over_from_xochitl_and_passes_app_arguments(self):
+        extra = "--ssh", "tablet", "--env", "APP_SERVER=http://mac:1/", "--", "--title", "two words"
+        url = self.run_theatre(*extra, loop=None)
+        self.assertEqual(
+            self.calls[3:],
+            [
+                [
+                    "ssh",
+                    "tablet",
+                    f"systemd-run --collect --unit=theatre --property=TimeoutStopSec=10 --setenv=THEATRE_SERVER={url}"
+                    " --setenv=QML_DISABLE_DISK_CACHE=1 --setenv=HOME=/home/root --setenv=APP_SERVER=http://mac:1/"
+                    " --setenv=QT_QPA_PLATFORM=epaper"
+                    " --setenv=QT_QUICK_BACKEND=epaper '--property=ExecStartPre=/bin/systemctl stop xochitl'"
+                    " '--property=ExecStopPost=/bin/systemctl start xochitl' --property=KillMode=control-group"
+                    " /home/root/theatre/example/example --title 'two words'",
+                ],
+                ["ssh", "tablet", "systemctl stop theatre"],
+            ],
+        )
+
+    def test_stops_the_unit_after_an_error_in_the_server_loop(self):
+        with self.assertRaises(OSError):
+            self.run_theatre("--headless", loop=OSError)
+        self.assertEqual(self.calls[-1], ["ssh", "rm", "systemctl stop theatre"])
+
+    def test_stops_the_unit_when_the_terminal_closes(self):
+        for number in signal.SIGTERM, signal.SIGHUP:
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+
+            def loop(_):
+                os.kill(os.getpid(), number)
+                time.sleep(5)
+
+            self.run_theatre("--headless", loop=loop)
+            self.assertEqual(self.calls[-1], ["ssh", "rm", "systemctl stop theatre"])
+
+    def test_leaves_the_unit_alone_when_it_failed_to_start(self):
+        self.broken = True
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_theatre()
+        self.assertTrue(self.calls[-1][-1].startswith("systemd-run"))
+
+    def test_refuses_to_start_while_the_unit_is_active(self):
+        self.active = True
+        with self.assertRaises(SystemExit):
+            self.run_theatre()
+        self.assertEqual(self.calls, [["ssh", "rm", "systemctl is-active --quiet theatre"]])
 
 
 if __name__ == "__main__":
