@@ -33,6 +33,8 @@ def cmake(source, folder, target, options, on, runner):
     script += 'cmake --build /build --parallel --target "$target"'
     mounts = ["-v", f"{source}:/workspace:ro", "-v", f"{NATIVE}:/theatre:ro", "-v", f"{folder}:/build"]
     command = ["docker", "run", "--rm", *mounts, IMAGE, "sh", "-c", script, "sh", target]
+    # The SDK replaces the certificate store that downloads need.
+    options.append("-DCMAKE_TLS_CAINFO=/etc/ssl/certs/ca-certificates.crt")
     runner([*command, "-S", "/workspace", "-DTHEATRE_DIR=/theatre", *options], check=True)
 
 

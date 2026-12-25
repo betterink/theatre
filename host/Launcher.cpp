@@ -29,13 +29,14 @@ void addPairedToken(const QString &token) {
 struct Launcher::App {
     QQmlApplicationEngine engine;
     theatre::Session session;
-    App(const QUrl &server, const QString &token) : session(engine, server, {}, token) {
+    App(Display &display, const QUrl &server, const QString &token) : session(engine, server, {}, token) {
+        display.follow(engine);
         engine.setInitialProperties({{"app", server.resolved(QUrl("app/Main.qml"))}});
         session.load("Theatre.Host", "Main");
     }
 };
 
-Launcher::Launcher(const QHostAddress &address, const QString &code) {
+Launcher::Launcher(Display &display, const QHostAddress &address, const QString &code) : m_display(display) {
     if (code.isEmpty()) renewCode();
     else m_code = code;
     m_silence.setSingleShot(true);
@@ -109,7 +110,7 @@ QJsonObject Launcher::pair(const QString &code) {
 
 void Launcher::start(QTcpSocket *socket, const QUrl &server, const QString &session) {
     m_owner = socket;
-    m_app = std::make_unique<App>(server, session);
+    m_app = std::make_unique<App>(m_display, server, session);
     // The app's own Qt.quit() returns to the launcher.
     disconnect(&m_app->engine, &QQmlEngine::quit, QCoreApplication::instance(), nullptr);
     connect(&m_app->engine, &QQmlEngine::quit, this, &Launcher::close, Qt::QueuedConnection);

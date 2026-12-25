@@ -1,5 +1,6 @@
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
+#include "Display.h"
 #include "Launcher.h"
 #include "Session.h"
 
@@ -7,10 +8,12 @@ int main(int argc, char **argv) {
     const QString server = qEnvironmentVariable("THEATRE_SERVER");
     const QString installed = qEnvironmentVariable("THEATRE_APP");
     QGuiApplication app(argc, argv);
+    Display display;
     QQmlApplicationEngine engine;
+    display.follow(engine);
     if (server.isEmpty() && installed.isEmpty()) {
         app.setQuitOnLastWindowClosed(false);
-        Launcher launcher(QHostAddress(qEnvironmentVariable("THEATRE_LISTEN", "10.11.99.1")),
+        Launcher launcher(display, QHostAddress(qEnvironmentVariable("THEATRE_LISTEN", "10.11.99.1")),
                           qEnvironmentVariable("THEATRE_TEST_CODE"));
         engine.setInitialProperties({{"launcher", QVariant::fromValue(&launcher)}});
         engine.loadFromModule("Theatre.Host", "Launcher");
