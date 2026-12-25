@@ -44,6 +44,7 @@ class Server(ThreadingHTTPServer):
         self.keepalive = keepalive
         self.files = snapshot(self.roots)
         self.reload_at = None
+        self.boot = time.time_ns()
         self.reloads = 0
         self.changed = threading.Condition()
 
@@ -85,21 +86,26 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404)
 
     def events(self):
-        seen = self.server.reloads
+        seen, last = self.server.reloads, self.headers["Last-Event-ID"]
+        missed = last and last != f"{self.server.boot}.{seen}"
+        message = self.reload(seen) if missed else f"id: {self.server.boot}.{seen}\n\n"
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         while True:
-            with self.server.changed:
-                self.server.changed.wait_for(lambda: self.server.reloads != seen, self.server.keepalive)
-                reloads = self.server.reloads
-            message = ": ping\n\n" if reloads == seen else f"event: reload\ndata: {reloads}\n\n"
-            seen = reloads
             try:
                 self.wfile.write(message.encode())
             except OSError:
                 return
+            with self.server.changed:
+                self.server.changed.wait_for(lambda: self.server.reloads != seen, self.server.keepalive)
+                reloads = self.server.reloads
+            message = ": ping\n\n" if reloads == seen else self.reload(reloads)
+            seen = reloads
+
+    def reload(self, number):
+        return f"event: reload\nid: {self.server.boot}.{number}\ndata: {number}\n\n"
 
     def reply(self, code, body=b"", content_type="text/plain; charset=utf-8"):
         self.send_response(code)

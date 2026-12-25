@@ -25,6 +25,7 @@ private:
     QStringList m_roots;
     QString m_module;
     QString m_type;
+    QByteArray m_lastEvent;
     State m_state = State::Idle;
 };
 

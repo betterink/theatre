@@ -16,8 +16,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import theatre
 
-RELOAD_1 = b"event: reload\ndata: 1\n"
-RELOAD_2 = b"event: reload\ndata: 2\n"
+RELOAD_1 = b"event: reload\nid: boot.1\ndata: 1\n"
+RELOAD_2 = b"event: reload\nid: boot.2\ndata: 2\n"
 
 
 def frame(stream):
@@ -54,6 +54,7 @@ class ServerTest(unittest.TestCase):
             + ["--module", f"Fixture.App={self.root / 'app'}", "--module", f"Fixture={self.root / 'outer'}"]
         )
         self.server = theatre.Server(args.module, (args.host, args.port), args.app, debounce=0.2, keepalive=0.05)
+        self.server.boot = "boot"
         self.addCleanup(self.server.server_close)
         threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(self.server.shutdown)
@@ -63,12 +64,17 @@ class ServerTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    def request(self, path):
+    def request(self, path, headers={}):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
-        connection.request("GET", path)
+        connection.request("GET", path, headers=headers)
         response = connection.getresponse()
         self.addCleanup(response.close)
         return response
+
+    def subscribe(self, headers={}):
+        stream = self.request("/events", headers)
+        self.assertEqual(frame(stream), b"id: boot.0\n")
+        return stream
 
     def get(self, path):
         response = self.request(path)
@@ -122,18 +128,18 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(self.get(path)[0], 404)
 
     def test_app_edit_reloads(self):
-        stream = self.request("/events")
+        stream = self.subscribe()
         self.write("qmlapp/parts/Part.qml", "edited")
         self.assertEqual(next_reload(stream), RELOAD_1)
 
     def test_idle_stream_is_uncached_and_pings(self):
-        stream = self.request("/events")
+        stream = self.subscribe()
         self.assertEqual(stream.getheader("Content-Type"), "text/event-stream")
         self.assertEqual(stream.getheader("Cache-Control"), "no-cache")
         self.assertEqual(frame(stream), b": ping\n")
 
     def test_edit_reloads_every_connected_client(self):
-        first, second, closed = self.request("/events"), self.request("/events"), self.request("/events")
+        first, second, closed = self.subscribe(), self.subscribe(), self.subscribe()
         closed.close()
         self.write("app/Main.qml", "edited")
         self.assertEqual(next_reload(first), RELOAD_1)
@@ -141,14 +147,19 @@ class ServerTest(unittest.TestCase):
         self.assertIn("reload 1\n", self.log.getvalue())
 
     def test_create_and_delete_reload_with_increasing_ids(self):
-        stream = self.request("/events")
+        stream = self.subscribe()
         self.write("outer/New.qml", "new")
         self.assertEqual(next_reload(stream), RELOAD_1)
         (self.root / "outer/Other.qml").unlink()
         self.assertEqual(next_reload(stream), RELOAD_2)
 
+    def test_reconnect_reloads_only_after_a_missed_change(self):
+        self.assertEqual(frame(self.subscribe({"Last-Event-ID": "boot.0"})), b": ping\n")
+        stream = self.request("/events", {"Last-Event-ID": "none"})
+        self.assertEqual(frame(stream), b"event: reload\nid: boot.0\ndata: 0\n")
+
     def test_burst_of_edits_sends_one_reload(self):
-        stream = self.request("/events")
+        stream = self.subscribe()
         for size in range(5):
             self.write("app/Main.qml", "x" * size)
             time.sleep(0.02)
