@@ -281,18 +281,24 @@ class RunTest(ProjectCase):
         with mock.patch.object(cli.Server, "serve_forever", side_effect=loop):
             return self.theatre(*argv, *(extra or ["--module", f"Example={self.root}"]))
 
+    def last_command(self):
+        """The log and its timer run beside the other commands."""
+        return [command for command in self.commands() if command != tablet.HOLD][-1]
+
     def test_runs_a_binary_until_interrupted(self):
         app = "--app", str(self.root), "--ssh", "tab", "--env", "A=b=c", "--", "--title", "two words"
         url = re.search(r"serving (\S+)", self.run_binary(*app))[1]
-        run = self.commands()[2]
+        run = next(command for command in self.commands() if command.startswith("systemd-run"))
         self.assertIn(f"--setenv=THEATRE_SERVER={url} --setenv=A=b=c", run)
         self.assertTrue(run.endswith("/home/root/theatre/example/example --title 'two words'"))
-        self.assertEqual(self.remote[-1], ("tab", "systemctl stop theatre"))
+        self.assertEqual({address for address, _ in self.remote}, {"tab"})
+        self.assertIn(tablet.HOLD, self.commands())
+        self.assertEqual(self.last_command(), "systemctl stop theatre")
 
     def test_stops_the_unit_after_an_error_in_the_server_loop(self):
         with self.assertRaises(OSError):
             self.run_binary(loop=OSError)
-        self.assertEqual(self.commands()[-1], "systemctl stop theatre")
+        self.assertEqual(self.last_command(), "systemctl stop theatre")
 
     def test_leaves_the_unit_alone_when_it_failed_to_start(self):
         self.refuse("systemd-run")

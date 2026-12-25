@@ -174,6 +174,12 @@ def tablet(args, url, runner):
     device.check_free()
     device.put(args.binary, binary, "700")
     env = dict(variable.split("=", 1) for variable in args.env)
-    with device.running(binary, {"THEATRE_SERVER": url} | env, args.app_args, args.headless):
-        print(f"logs: theatre logs --tablet {args.ssh}", file=sys.stderr)
-        yield
+    holding = threading.Thread(target=device.hold, args=(subprocess.DEVNULL,), daemon=True)
+    try:
+        with device.running(binary, {"THEATRE_SERVER": url} | env, args.app_args, args.headless):
+            holding.start()
+            print(f"logs: theatre logs --tablet {args.ssh}", file=sys.stderr)
+            yield
+    finally:
+        if holding.ident:
+            holding.join()

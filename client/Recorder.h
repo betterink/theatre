@@ -28,7 +28,6 @@ public:
     // endpoint: <server>/session/<token>/
     Recorder(QQmlApplicationEngine &engine, const QUrl &endpoint);
     ~Recorder() override;
-    static Recorder *current();
     void record(const char *type, QJsonObject event);
     // Repeats the session the server replays, then quits the app.
     void replay(QNetworkAccessManager &network);
