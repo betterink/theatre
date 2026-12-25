@@ -79,13 +79,18 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404)
 
     def do_POST(self):
-        name = self.session_path()
+        name = self.session_path() or ""
+        kind, _, number = name.partition("/")
         size = int(self.headers.get("Content-Length") or 0)
-        if name != "events" or size > LARGEST_POST:
+        if name != "events" and not (kind == "screens" and number.isdigit()) or size > LARGEST_POST:
             self.close_connection = True
-            return self.reply(404 if name != "events" else 413)
+            return self.reply(413 if size > LARGEST_POST else 404)
+        body = self.rfile.read(size)
+        if kind == "screens":
+            self.server.session.add_screen(int(number), body)
+            return self.reply(204)
         try:
-            events = [json.loads(line) for line in self.rfile.read(size).splitlines()]
+            events = [json.loads(line) for line in body.splitlines()]
             if not all(isinstance(event, dict) for event in events):
                 raise ValueError
         except ValueError:

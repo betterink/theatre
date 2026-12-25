@@ -8,12 +8,11 @@
 #include <QtGui/QGuiApplication>
 #include <QtGui/QScreen>
 #include <QtGui/QTabletEvent>
-#include <QtNetwork/QNetworkAccessManager>
-#include <QtNetwork/QNetworkReply>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQuick/QQuickWindow>
 #include <chrono>
 #include <utility>
+#include "Sender.h"
 
 namespace theatre {
 
@@ -106,6 +105,20 @@ QJsonObject describe(const QEvent &event, const QWindow &window) {
     }
 }
 
+// Whether a pen, finger or button is still down after an input event.
+bool isDown(const QEvent &event) {
+    switch (event.type()) {
+    case QEvent::TabletPress:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate: return true;
+    case QEvent::TabletMove:
+    case QEvent::MouseMove: return static_cast<const QSinglePointEvent &>(event).buttons() != Qt::NoButton;
+    default: return false;
+    }
+}
+
 struct Events : QObject {
     Q_OBJECT
 public:
@@ -119,55 +132,13 @@ Q_COREAPP_STARTUP_FUNCTION(registerTypes)
 
 } // namespace
 
-// Posts one batch at a time, so that batches arrive in order.
-class Sender : public QObject {
-    Q_OBJECT
-public:
-    explicit Sender(const QUrl &endpoint) : m_endpoint(endpoint) {}
-    void send(const QByteArray &lines) {
-        m_pending += lines;
-        if (!m_busy) post();
-    }
-    void close() {
-        m_closing = true;
-        if (!m_busy) thread()->quit();
-    }
-private:
-    void post() {
-        if (m_pending.isEmpty()) {
-            m_busy = false;
-            if (m_closing) thread()->quit();
-            return;
-        }
-        m_busy = true;
-        if (!m_network) m_network = new QNetworkAccessManager(this);
-        QNetworkRequest request(m_endpoint.resolved(QUrl("events")));
-        request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-ndjson");
-        const QByteArray lines = std::exchange(m_pending, {});
-        QNetworkReply *reply = m_network->post(request, lines);
-        connect(reply, &QNetworkReply::finished, this, [this, reply, size = lines.size()] {
-            reply->deleteLater();
-            if (reply->error() != QNetworkReply::NoError) m_lost += size;
-            else if (m_lost)
-                m_pending += "{\"type\":\"lost\",\"bytes\":" + QByteArray::number(std::exchange(m_lost, 0)) + "}\n";
-            post();
-        });
-    }
-    const QUrl m_endpoint;
-    QNetworkAccessManager *m_network = nullptr;
-    QByteArray m_pending;
-    qsizetype m_lost = 0;
-    bool m_busy = false;
-    bool m_closing = false;
-};
-
 void event(const QString &name, const QVariantMap &data) {
     if (Recorder *recorder = Recorder::current())
         recorder->record("app", {{"name", name}, {"data", QJsonObject::fromVariantMap(data)}});
 }
 
 Recorder::Recorder(QQmlApplicationEngine &engine, const QUrl &endpoint)
-    : m_clock(started()), m_sender(new Sender(endpoint)) {
+    : m_clock(started()), m_sender(new Sender(endpoint)), m_screen(*this, endpoint) {
     m_sender->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, m_sender, &QObject::deleteLater);
     m_thread.start();
@@ -185,8 +156,10 @@ Recorder::Recorder(QQmlApplicationEngine &engine, const QUrl &endpoint)
         start["height"] = screen->size().height();
     }
     record("start", start);
-    connect(&engine, &QQmlApplicationEngine::objectCreated, this,
-            [this](QObject *root) { record("loaded", {{"ok", root != nullptr}}); });
+    connect(&engine, &QQmlApplicationEngine::objectCreated, this, [this](QObject *root) {
+        record("loaded", {{"ok", root != nullptr}});
+        if (auto *window = qobject_cast<QQuickWindow *>(root)) m_screen.watch(window);
+    });
     QCoreApplication::instance()->installEventFilter(this);
 }
 
@@ -230,6 +203,7 @@ bool Recorder::eventFilter(QObject *watched, QEvent *event) {
         record("window", {{"width", size.width()}, {"height", size.height()}});
     } else if (const QJsonObject input = describe(*event, *static_cast<QWindow *>(watched)); !input.isEmpty()) {
         record("input", input);
+        m_screen.input(isDown(*event));
     }
     return false;
 }

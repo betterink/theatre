@@ -43,6 +43,12 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(self.stored(2)[0]["text"], "key [hidden]")
         self.assertEqual(self.stored(9), [])
 
+    def test_stores_screens_by_number(self):
+        self.assertEqual(self.post(f"/session/{self.session.token}/screens/3", b"png"), 204)
+        self.assertEqual((self.root / "run/screens/3.png").read_bytes(), b"png")
+        self.assertEqual(self.stored(0)[0]["screen"], 3)
+        self.assertEqual(self.post(f"/session/{self.session.token}/screens/../3", b"png"), 404)
+
     def test_waits_for_the_next_event(self):
         threading.Timer(0.05, self.session.add, [{"type": "late"}]).start()
         self.assertEqual(self.stored(0, wait=5)[0]["type"], "late")
