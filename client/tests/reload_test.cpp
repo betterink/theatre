@@ -1,4 +1,8 @@
 #include <QtCore/QCoreApplication>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QPointingDevice>
+#include <QtGui/QTabletEvent>
+#include <QtGui/QWindow>
 #include <QtCore/QDebug>
 #include <QtCore/QEventLoop>
 #include <QtCore/QFile>
@@ -117,7 +121,7 @@ struct Server {
 } // namespace
 
 int main(int argc, char **argv) {
-    QCoreApplication app(argc, argv);
+    QGuiApplication app(argc, argv);
     Server server;
     server.files = {{"/Fixture/App/Main.qml", source("Main.qml", "served")},
                     {"/Fixture/App/qmldir", "prefer :/qt/qml/Fixture/App/\n"},
@@ -176,11 +180,28 @@ int main(int argc, char **argv) {
     send("event: reload\ndata: 6\n\n");
     if (!shows("main:served screen:again count:1 badge:compiled theme:served")) return 1;
 
-    server.files[screen] = "import QtQml\nQtObject {\n";
+    QWindow window;
+    const auto pen = [&](QEvent::Type type) {
+        QTabletEvent event(type, QPointingDevice::primaryPointingDevice(), {}, {}, 1, 0, 0, 0, 0, 0, Qt::NoModifier,
+                           Qt::LeftButton, Qt::LeftButton);
+        QCoreApplication::sendEvent(&window, &event);
+    };
+    pen(QEvent::TabletPress);
+    edit("lifted");
     send("event: reload\ndata: 7\n\n");
+    waitFor([] { return false; }, 300);
+    if (shown(engine) != "main:served screen:again count:1 badge:compiled theme:served") {
+        qCritical() << "reloaded while the pen was down";
+        return 1;
+    }
+    pen(QEvent::TabletRelease);
+    if (!shows("main:served screen:lifted count:1 badge:compiled theme:served")) return 1;
+
+    server.files[screen] = "import QtQml\nQtObject {\n";
+    send("event: reload\ndata: 8\n\n");
     if (!expect("a failed load", [&] { return failures == 1; })) return 1;
     edit("fixed");
-    send("event: reload\ndata: 8\n\n");
+    send("event: reload\ndata: 9\n\n");
     if (!shows("main:served screen:fixed count:1 badge:compiled theme:served")) return 1;
     return 0;
 }

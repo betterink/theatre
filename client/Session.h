@@ -18,6 +18,8 @@ public:
     ~Session() override;
     void load(const QString &module, const QString &type);
     void reload();
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 private:
     // Stale: loading, and a reload is waiting.
     enum class State { Idle, Loading, Stale };
@@ -32,6 +34,9 @@ private:
     QByteArray m_lastEvent;
     std::optional<Recorder> m_recorder;
     State m_state = State::Idle;
+    bool m_penDown = false;
+    // A reload is held until the pen lifts.
+    bool m_held = false;
 };
 
 } // namespace theatre
