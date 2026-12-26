@@ -1,9 +1,12 @@
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
+#include <QtQml/QQmlExtensionPlugin>
 #include "Display.h"
 #include "Launcher.h"
 #include "Session.h"
 #include "Toolkit.h"
+
+Q_IMPORT_QML_PLUGIN(Ink_StrokesPlugin)
 
 int main(int argc, char **argv) {
     const QString server = qEnvironmentVariable("THEATRE_SERVER");
