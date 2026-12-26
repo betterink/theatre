@@ -3,12 +3,14 @@
 #include "Display.h"
 #include "Launcher.h"
 #include "Session.h"
+#include "Toolkit.h"
 
 int main(int argc, char **argv) {
     const QString server = qEnvironmentVariable("THEATRE_SERVER");
     const QString installed = qEnvironmentVariable("THEATRE_APP");
     QGuiApplication app(argc, argv);
     Display display;
+    Ink::registerTypes();
     QQmlApplicationEngine engine;
     display.follow(engine);
     if (server.isEmpty() && installed.isEmpty()) {
