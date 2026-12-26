@@ -66,7 +66,11 @@ void Screen::grab(int number) {
     if (image.isNull()) return;
     // On e-paper the image covers the screen, whatever the window's size.
     const QSizeF size = image.deviceIndependentSize();
-    m_recorder.record("screen", {{"screen", number}, {"width", size.width()}, {"height", size.height()}});
+    // Degrees the content is turned clockwise in the window.
+    const QScreen *screen = m_window->screen();
+    const int turned = screen->angleBetween(screen->primaryOrientation(), m_window->contentOrientation());
+    m_recorder.record("screen",
+                      {{"screen", number}, {"width", size.width()}, {"height", size.height()}, {"turned", turned}});
     m_number = number;
     m_sending = true;
     QMetaObject::invokeMethod(

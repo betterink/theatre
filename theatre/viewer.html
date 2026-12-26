@@ -13,8 +13,10 @@ h1 { font-size: 1rem; margin: 0; }
 #state { color: var(--dim); }
 #stage { position: relative; min-height: 0; }
 #empty { display: grid; place-items: center; height: 100%; margin: 0; }
-#view { position: absolute; inset: 1rem; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+#view { position: absolute; inset: 1rem; container-type: size; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
 #view:focus-visible { outline: 2px solid Highlight; outline-offset: 4px; }
+#turn { position: absolute; left: 50%; top: 50%; width: 100cqw; height: 100cqh; translate: -50% -50%; }
+#turn.sideways { width: 100cqh; height: 100cqw; }
 #screen, #trail { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 #trail polyline { fill: none; stroke: #06c; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 fieldset { border: 0; margin: 0 0 0 auto; padding: 0; display: flex; gap: .9rem; }
@@ -35,7 +37,7 @@ ol.quiet li.log { display: none; }
 <fieldset id="tools" aria-label="Tool"><label class="tool"><input type="radio" name="tool" value="pen" checked> Pen</label>
 <label class="tool"><input type="radio" name="tool" value="finger"> Finger</label>
 <label class="tool"><input type="radio" name="tool" value="eraser"> Eraser</label></fieldset></header>
-<main id="stage"><p id="empty">No screen yet</p><div id="view" tabindex="0" role="application" aria-label="The app's screen: click, draw or type to act on it" hidden><img id="screen" alt="The app's current screen" draggable="false"><svg id="trail" aria-hidden="true"></svg></div></main>
+<main id="stage"><p id="empty">No screen yet</p><div id="view" tabindex="0" role="application" aria-label="The app's screen: click, draw or type to act on it" hidden><div id="turn"><img id="screen" alt="The app's current screen" draggable="false"><svg id="trail" aria-hidden="true"></svg></div></div></main>
 <aside><label><input type="checkbox" id="logs" checked> Show log</label><ol id="activity" aria-label="Activity"></ol></aside>
 <script>
 const get = id => document.getElementById(id);
@@ -90,6 +92,18 @@ view.onkeydown = event => {
   event.preventDefault();
 };
 get("logs").onchange = event => list.classList.toggle("quiet", !event.target.checked);
+// Turns each picture back by its own screen's turn.
+const turns = {};
+function turnBack() {
+  const degrees = turns[image.dataset.screen];
+  if (degrees === undefined) return;
+  get("turn").style.rotate = `${-degrees}deg`;
+  get("turn").classList.toggle("sideways", degrees % 180 !== 0);
+}
+image.onload = () => {
+  image.dataset.screen = image.src.match(/(\d+)\.png$/)[1];
+  turnBack();
+};
 async function status() {
   const details = await (await fetch("/status")).json();
   size = details.window;
@@ -122,7 +136,11 @@ function trace(event) {
     line?.points.appendItem(Object.assign(trail.createSVGPoint(), { x: event.x, y: event.y }));
     if (event.event === RELEASE) line = null;
   }
-  if (event.type === "screen") for (const each of trail.children) if (each !== line) each.dataset.screen ??= event.screen;
+  if (event.type === "screen") {
+    turns[event.screen] = event.turned ?? 0;
+    turnBack();
+    for (const each of trail.children) if (each !== line) each.dataset.screen ??= event.screen;
+  }
   if (event.type === "image") shown = event.screen;
   if (event.type === "screen" || event.type === "image")
     for (const each of [...trail.children]) if (each.dataset.screen <= shown) each.remove();
@@ -136,6 +154,8 @@ async function followPen(since) {
 async function follow() {
   const details = await status();
   get("project").textContent = document.title = details.project;
+  turns[details.screen] = details.turned;
+  turnBack();
   followPen(details.last_event);
   for (let since = 0; ;) {
     const body = await (await fetch(`/activity?since=${since}&wait=25`)).text();
