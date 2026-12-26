@@ -1,7 +1,9 @@
 #pragma once
 #include <QtCore/QObject>
+#include <QtCore/QSet>
 #include <QtCore/QStringList>
 #include <QtCore/QUrl>
+#include <QtGui/QInputDevice>
 #include <QtQml/QQmlAbstractUrlInterceptor>
 #include <QtQml/QQmlApplicationEngine>
 #include <optional>
@@ -18,6 +20,8 @@ public:
     ~Session() override;
     void load(const QString &module, const QString &type);
     void reload();
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 private:
     // Stale: loading, and a reload is waiting.
     enum class State { Idle, Loading, Stale };
@@ -32,6 +36,9 @@ private:
     QByteArray m_lastEvent;
     std::optional<Recorder> m_recorder;
     State m_state = State::Idle;
+    QSet<const QInputDevice *> m_pens;
+    // A reload is held until the pen lifts.
+    bool m_held = false;
 };
 
 } // namespace theatre

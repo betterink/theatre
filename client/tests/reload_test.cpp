@@ -1,4 +1,8 @@
 #include <QtCore/QCoreApplication>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QPointingDevice>
+#include <QtGui/QTabletEvent>
+#include <QtGui/QWindow>
 #include <QtCore/QDebug>
 #include <QtCore/QEventLoop>
 #include <QtCore/QFile>
@@ -117,7 +121,7 @@ struct Server {
 } // namespace
 
 int main(int argc, char **argv) {
-    QCoreApplication app(argc, argv);
+    QGuiApplication app(argc, argv);
     Server server;
     server.files = {{"/Fixture/App/Main.qml", source("Main.qml", "served")},
                     {"/Fixture/App/qmldir", "prefer :/qt/qml/Fixture/App/\n"},
@@ -175,6 +179,31 @@ int main(int argc, char **argv) {
     edit("again");
     send("event: reload\ndata: 6\n\n");
     if (!shows("main:served screen:again count:1 badge:compiled theme:served")) return 1;
+
+    QWindow window;
+    const QPointingDevice second("second", 2, QInputDevice::DeviceType::Stylus, QPointingDevice::PointerType::Pen,
+                                 QInputDevice::Capability::Position, 1, 1);
+    const auto pen = [&](QEvent::Type type, const QPointingDevice *device) {
+        const bool down = type == QEvent::TabletPress;
+        const Qt::MouseButtons buttons = down ? Qt::LeftButton : Qt::NoButton;
+        QTabletEvent event(type, device, {}, {}, down ? 1 : 0, 0, 0, 0, 0, 0, Qt::NoModifier, Qt::LeftButton, buttons);
+        QCoreApplication::sendEvent(&window, &event);
+    };
+    const auto held = [&](const char *when) {
+        QCoreApplication::processEvents();
+        if (shown(engine) == "main:served screen:again count:1 badge:compiled theme:served") return true;
+        qCritical() << "reloaded" << when;
+        return false;
+    };
+    pen(QEvent::TabletPress, QPointingDevice::primaryPointingDevice());
+    pen(QEvent::TabletPress, &second);
+    edit("lifted");
+    session.reload();
+    if (!held("while the pen was down")) return 1;
+    pen(QEvent::TabletRelease, &second);
+    if (!held("while one of two pens was down")) return 1;
+    pen(QEvent::TabletRelease, QPointingDevice::primaryPointingDevice());
+    if (!shows("main:served screen:lifted count:1 badge:compiled theme:served")) return 1;
 
     server.files[screen] = "import QtQml\nQtObject {\n";
     send("event: reload\ndata: 7\n\n");

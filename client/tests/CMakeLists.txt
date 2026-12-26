@@ -7,7 +7,7 @@ target_link_libraries(session-test PRIVATE rm::theatre fixture-app fixture-other
 target_compile_definitions(session-test PRIVATE FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME session COMMAND session-test)
 add_executable(reload-test reload_test.cpp)
-target_link_libraries(reload-test PRIVATE rm::theatre fixture-app fixture-other Qt6::Network)
+target_link_libraries(reload-test PRIVATE rm::theatre fixture-app fixture-other Qt6::Network Qt6::Gui)
 target_compile_definitions(reload-test PRIVATE FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME reload COMMAND reload-test)
 add_executable(recorder-test recorder_test.cpp)
