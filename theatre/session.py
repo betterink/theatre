@@ -33,6 +33,7 @@ class Session:
         self.changed = threading.Condition()
         self.offsets = [0]
         self.window = None
+        self.turned = 0
         self.listeners = []
         self.events = open(self.folder / "events.jsonl", "ab", buffering=0)
         self.log = open(self.folder / "app.log", "ab", buffering=0)
@@ -67,6 +68,7 @@ class Session:
                 self.offsets.append(self.offsets[-1] + len(line))
                 if event.get("type") in ("window", "screen") and "width" in event:
                     self.window = [event.get("width"), event.get("height")]
+                    self.turned = event.get("turned", self.turned)
             self.changed.notify_all()
 
     def control(self, events):
@@ -104,6 +106,7 @@ class Session:
             last = len(self.offsets) - 1
         return {**self.details, "folder": str(self.folder), "last_event": last, "screen": self.screen} | {
             "window": self.window,
+            "turned": self.turned,
             "controllable": bool(self.listeners),
         }
 
