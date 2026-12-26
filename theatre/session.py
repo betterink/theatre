@@ -179,7 +179,7 @@ def create(project, on, headless, binary, env, recording=None):
         "headless": headless,
         "commit": git(project.root, "rev-parse", "HEAD").decode().strip(),
         "binary": hashlib.sha256(Path(binary).read_bytes()).hexdigest() if binary else "paired host",
-        "args": project.args,
+        "args": [*project.args, *getattr(project, on).args],
         "replays": str(recording.folder) if recording else "",
         "env": sorted(env),
     }
