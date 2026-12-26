@@ -181,27 +181,35 @@ int main(int argc, char **argv) {
     if (!shows("main:served screen:again count:1 badge:compiled theme:served")) return 1;
 
     QWindow window;
-    const auto pen = [&](QEvent::Type type) {
-        QTabletEvent event(type, QPointingDevice::primaryPointingDevice(), {}, {}, 1, 0, 0, 0, 0, 0, Qt::NoModifier,
-                           Qt::LeftButton, Qt::LeftButton);
+    const QPointingDevice second("second", 2, QInputDevice::DeviceType::Stylus, QPointingDevice::PointerType::Pen,
+                                 QInputDevice::Capability::Position, 1, 1);
+    const auto pen = [&](QEvent::Type type, const QPointingDevice *device) {
+        const bool down = type == QEvent::TabletPress;
+        const Qt::MouseButtons buttons = down ? Qt::LeftButton : Qt::NoButton;
+        QTabletEvent event(type, device, {}, {}, down ? 1 : 0, 0, 0, 0, 0, 0, Qt::NoModifier, Qt::LeftButton, buttons);
         QCoreApplication::sendEvent(&window, &event);
     };
-    pen(QEvent::TabletPress);
+    const auto held = [&](const char *when) {
+        QCoreApplication::processEvents();
+        if (shown(engine) == "main:served screen:again count:1 badge:compiled theme:served") return true;
+        qCritical() << "reloaded" << when;
+        return false;
+    };
+    pen(QEvent::TabletPress, QPointingDevice::primaryPointingDevice());
+    pen(QEvent::TabletPress, &second);
     edit("lifted");
-    send("event: reload\ndata: 7\n\n");
-    waitFor([] { return false; }, 300);
-    if (shown(engine) != "main:served screen:again count:1 badge:compiled theme:served") {
-        qCritical() << "reloaded while the pen was down";
-        return 1;
-    }
-    pen(QEvent::TabletRelease);
+    session.reload();
+    if (!held("while the pen was down")) return 1;
+    pen(QEvent::TabletRelease, &second);
+    if (!held("while one of two pens was down")) return 1;
+    pen(QEvent::TabletRelease, QPointingDevice::primaryPointingDevice());
     if (!shows("main:served screen:lifted count:1 badge:compiled theme:served")) return 1;
 
     server.files[screen] = "import QtQml\nQtObject {\n";
-    send("event: reload\ndata: 8\n\n");
+    send("event: reload\ndata: 7\n\n");
     if (!expect("a failed load", [&] { return failures == 1; })) return 1;
     edit("fixed");
-    send("event: reload\ndata: 9\n\n");
+    send("event: reload\ndata: 8\n\n");
     if (!shows("main:served screen:fixed count:1 badge:compiled theme:served")) return 1;
     return 0;
 }

@@ -1,7 +1,9 @@
 #pragma once
 #include <QtCore/QObject>
+#include <QtCore/QSet>
 #include <QtCore/QStringList>
 #include <QtCore/QUrl>
+#include <QtGui/QInputDevice>
 #include <QtQml/QQmlAbstractUrlInterceptor>
 #include <QtQml/QQmlApplicationEngine>
 #include <optional>
@@ -34,7 +36,7 @@ private:
     QByteArray m_lastEvent;
     std::optional<Recorder> m_recorder;
     State m_state = State::Idle;
-    bool m_penDown = false;
+    QSet<const QInputDevice *> m_pens;
     // A reload is held until the pen lifts.
     bool m_held = false;
 };

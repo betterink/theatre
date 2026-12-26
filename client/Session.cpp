@@ -2,6 +2,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QEvent>
 #include <QtCore/QTimer>
+#include <QtGui/QInputEvent>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
 #include <chrono>
@@ -24,7 +25,7 @@ Session::Session(QQmlApplicationEngine &engine, const QUrl &server, const QStrin
         if (qEnvironmentVariableIsSet("THEATRE_REPLAY")) m_recorder->replay(*m_engine.networkAccessManager());
         else m_recorder->allowControl(*m_engine.networkAccessManager());
     }
-    QCoreApplication::instance()->installEventFilter(this);
+    if (!qEnvironmentVariableIsSet("THEATRE_REPLAY")) QCoreApplication::instance()->installEventFilter(this);
     connect(&m_engine, &QQmlApplicationEngine::objectCreated, this, [this] {
         if (std::exchange(m_state, State::Idle) == State::Stale)
             QMetaObject::invokeMethod(this, &Session::reload, Qt::QueuedConnection);
@@ -40,18 +41,19 @@ void Session::load(const QString &module, const QString &type) {
     start();
 }
 
-// Qt drops every later pen event when a window goes while the pen is on it.
+// Qt drops later pen events once a pressed window goes.
 bool Session::eventFilter(QObject *watched, QEvent *event) {
     if (!watched->isWindowType()) return false;
-    if (event->type() == QEvent::TabletPress) m_penDown = true;
+    if (event->type() == QEvent::TabletPress) m_pens.insert(static_cast<QInputEvent *>(event)->device());
     if (event->type() != QEvent::TabletRelease) return false;
-    m_penDown = false;
-    if (std::exchange(m_held, false)) QMetaObject::invokeMethod(this, &Session::reload, Qt::QueuedConnection);
+    m_pens.remove(static_cast<QInputEvent *>(event)->device());
+    if (m_pens.isEmpty() && std::exchange(m_held, false))
+        QMetaObject::invokeMethod(this, &Session::reload, Qt::QueuedConnection);
     return false;
 }
 
 void Session::reload() {
-    if (m_penDown) {
+    if (!m_pens.isEmpty()) {
         m_held = true;
         return;
     }
