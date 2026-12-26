@@ -1,7 +1,7 @@
 include(FetchContent)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Network Quick)
 FetchContent_Declare(knowledge
-    URL https://github.com/betterink/knowledge/archive/1ef7e916add96d2f6a8498e7bdfa5fe4dc455e80.tar.gz
+    URL https://github.com/betterink/knowledge/archive/02e8e81fdc9a38b6eac41f0b433e933ea8d75eb8.tar.gz
     DOWNLOAD_EXTRACT_TIMESTAMP FALSE
     SOURCE_SUBDIR client/tablet/toolkit/display)
 FetchContent_MakeAvailable(knowledge)
