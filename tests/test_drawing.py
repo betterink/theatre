@@ -15,7 +15,7 @@ from theatre import session, viewer
 
 WIDTH, HEIGHT = 1620, 2160
 STROKE = [(200, 900), (420, 1010), (700, 860), (1300, 1500)]
-# The page's size, how far the content is turned when it opens, and how far after that.
+# Page size, the turn at opening, the turn after.
 VIEWS = [((1900, 1000), 0, 0), ((1000, 1200), 0, 0), ((1900, 1000), 90, 90), ((1000, 1200), 90, 270)]
 END = "() => { const p = trail.lastElementChild.points, m = trail.getScreenCTM(), e = p[p.length - 1];"
 END += " return [m.a * e.x + m.c * e.y + m.e, m.b * e.x + m.d * e.y + m.f]; }"
@@ -101,17 +101,25 @@ class DrawingTest(unittest.TestCase):
                 for event, (x, y) in (self.app[0], STROKE[0]), (self.app[-1], STROKE[-1]):
                     self.assertAlmostEqual(event["x"], x, delta=3)
                     self.assertAlmostEqual(event["y"], y, delta=3)
-                self.session.add(*({"type": "input", **event} for event in self.app))
+                self.session.add(*({"type": "input", "t": 0, **event} for event in self.app))
                 expect(self.page.locator("#trail polyline")).to_have_count(1)
                 for drawn, pointer in zip(self.page.evaluate(END), end):
                     self.assertAlmostEqual(drawn, pointer, delta=2)
+
+    def test_a_turn_waits_for_its_picture(self):
+        self.open(1200, 1000)
+        self.session.add({"type": "screen", "screen": 2, "width": WIDTH, "height": HEIGHT, "turned": 90})
+        self.page.wait_for_function("turns[2] === 90")
+        self.assertEqual(self.page.evaluate("get('turn').style.rotate"), "0deg")
+        self.session.add_screen(2, png(WIDTH, HEIGHT))
+        self.page.wait_for_function("get('turn').style.rotate === '-90deg'")
 
     def test_the_line_stays_until_a_picture_has_the_stroke(self):
         self.open(1200, 1000)
         lines = self.page.locator("#trail polyline")
         self.draw(STROKE)
         self.assertEqual(lines.count(), 0, "a stroke the app has not received is not shown")
-        self.session.add(*({"type": "input", **event} for event in self.app))
+        self.session.add(*({"type": "input", "t": 0, **event} for event in self.app))
         expect(lines).to_have_count(1)
         self.session.add({"type": "screen", "screen": 2, "width": WIDTH, "height": HEIGHT})
         self.page.wait_for_function("trail.lastElementChild.dataset.screen === '2'")

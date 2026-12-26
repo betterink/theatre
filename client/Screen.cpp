@@ -66,7 +66,7 @@ void Screen::grab(int number) {
     if (image.isNull()) return;
     // On e-paper the image covers the screen, whatever the window's size.
     const QSizeF size = image.deviceIndependentSize();
-    // Degrees the app has turned its content clockwise inside the window.
+    // Degrees the content is turned clockwise in the window.
     const QScreen *screen = m_window->screen();
     const int turned = screen->angleBetween(screen->primaryOrientation(), m_window->contentOrientation());
     m_recorder.record("screen",

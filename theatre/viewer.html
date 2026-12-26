@@ -92,11 +92,18 @@ view.onkeydown = event => {
   event.preventDefault();
 };
 get("logs").onchange = event => list.classList.toggle("quiet", !event.target.checked);
-// Shows the picture upright when the app has turned its content.
-function turnBack(degrees) {
+// Turns each picture back by its own screen's turn.
+const turns = {};
+function turnBack() {
+  const degrees = turns[image.dataset.screen];
+  if (degrees === undefined) return;
   get("turn").style.rotate = `${-degrees}deg`;
   get("turn").classList.toggle("sideways", degrees % 180 !== 0);
 }
+image.onload = () => {
+  image.dataset.screen = image.src.match(/(\d+)\.png$/)[1];
+  turnBack();
+};
 async function status() {
   const details = await (await fetch("/status")).json();
   size = details.window;
@@ -129,8 +136,11 @@ function trace(event) {
     line?.points.appendItem(Object.assign(trail.createSVGPoint(), { x: event.x, y: event.y }));
     if (event.event === RELEASE) line = null;
   }
-  if (event.type === "screen") turnBack(event.turned ?? 0);
-  if (event.type === "screen") for (const each of trail.children) if (each !== line) each.dataset.screen ??= event.screen;
+  if (event.type === "screen") {
+    turns[event.screen] = event.turned ?? 0;
+    turnBack();
+    for (const each of trail.children) if (each !== line) each.dataset.screen ??= event.screen;
+  }
   if (event.type === "image") shown = event.screen;
   if (event.type === "screen" || event.type === "image")
     for (const each of [...trail.children]) if (each.dataset.screen <= shown) each.remove();
@@ -144,7 +154,8 @@ async function followPen(since) {
 async function follow() {
   const details = await status();
   get("project").textContent = document.title = details.project;
-  turnBack(details.turned);
+  turns[details.screen] = details.turned;
+  turnBack();
   followPen(details.last_event);
   for (let since = 0; ;) {
     const body = await (await fetch(`/activity?since=${since}&wait=25`)).text();
