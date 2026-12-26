@@ -28,6 +28,7 @@ class Target:
     command: str = ""
     binary: str = ""
     options: list = field(default_factory=list)
+    args: list = field(default_factory=list)
     env: dict = field(default_factory=dict)
 
 
