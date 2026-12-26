@@ -11,13 +11,14 @@ body { margin: 0; height: 100dvh; display: grid; grid-template-columns: minmax(0
 header { grid-column: 1 / -1; display: flex; gap: 1rem; align-items: baseline; padding: .6rem 1rem; border-bottom: 1px solid var(--line); }
 h1 { font-size: 1rem; margin: 0; }
 #state { color: var(--dim); }
-#stage { display: grid; place-items: center; padding: 1rem; min-height: 0; }
-#view { position: relative; display: grid; max-width: 100%; max-height: 100%; min-height: 0; touch-action: none; cursor: crosshair; }
+#stage { position: relative; min-height: 0; }
+#empty { display: grid; place-items: center; height: 100%; margin: 0; }
+#view { position: absolute; inset: 1rem; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
 #view:focus-visible { outline: 2px solid Highlight; outline-offset: 4px; }
-#trail { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#screen, #trail { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 #trail polyline { fill: none; stroke: #06c; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 fieldset { border: 0; margin: 0 0 0 auto; padding: 0; display: flex; gap: .9rem; }
-#stage img { max-width: 100%; max-height: 100%; min-height: 0; border: 1px solid var(--line); background: #fff; }
+#stage { background: color-mix(in srgb, CanvasText 8%, Canvas); }
 #stage p { color: var(--dim); }
 [hidden] { display: none !important; }
 aside { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
@@ -31,15 +32,15 @@ ol.quiet li.log { display: none; }
 @media (max-width: 50rem) { body { grid-template-columns: 1fr; grid-template-rows: auto 1fr 1fr; } aside { border-left: 0; border-top: 1px solid var(--line); } }
 </style>
 <header><h1 id="project">theatre</h1><span id="state" role="status">Waiting for the app</span>
-<fieldset id="tools" aria-label="Tool"><label class="tool"><input type="radio" name="tool" value="finger" checked> Finger</label>
-<label class="tool"><input type="radio" name="tool" value="pen"> Pen</label>
+<fieldset id="tools" aria-label="Tool"><label class="tool"><input type="radio" name="tool" value="pen" checked> Pen</label>
+<label class="tool"><input type="radio" name="tool" value="finger"> Finger</label>
 <label class="tool"><input type="radio" name="tool" value="eraser"> Eraser</label></fieldset></header>
 <main id="stage"><p id="empty">No screen yet</p><div id="view" tabindex="0" role="application" aria-label="The app's screen: click, draw or type to act on it" hidden><img id="screen" alt="The app's current screen" draggable="false"><svg id="trail" aria-hidden="true"></svg></div></main>
 <aside><label><input type="checkbox" id="logs" checked> Show log</label><ol id="activity" aria-label="Activity"></ol></aside>
 <script>
 const get = id => document.getElementById(id);
 const list = get("activity"), image = get("screen"), view = get("view"), trail = get("trail");
-let size = null, held = null, queue = [], sending = false;
+let size = null, held = null, line = null, shown = 0, queue = [], sending = false;
 async function send(...messages) {
   queue.push(...messages);
   if (sending) return;
@@ -51,21 +52,23 @@ async function send(...messages) {
   }
   sending = false;
 }
+// The screen's pixel under a pointer; the trail is drawn with the same mapping.
+function place(event) {
+  const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(trail.getScreenCTM().inverse());
+  return { x, y };
+}
 function point(event, phase) {
-  const box = image.getBoundingClientRect();
-  const x = (event.clientX - box.left) / box.width * size[0], y = (event.clientY - box.top) / box.height * size[1];
   const pressure = event.pointerType === "pen" ? event.pressure : 0.5;
-  held.line.points.appendItem(Object.assign(trail.createSVGPoint(), { x, y }));
-  return held.last = { tool: held.tool, phase, x, y, pressure, time: Math.round(event.timeStamp) };
+  return held.last = { tool: held.tool, phase, ...place(event), pressure, time: Math.round(event.timeStamp) };
 }
 view.onpointerdown = event => {
   if (!size || held || event.button) return;
+  const { x, y } = place(event);
+  if (x < 0 || y < 0 || x >= size[0] || y >= size[1]) return;
   view.setPointerCapture(event.pointerId);
-  trail.setAttribute("viewBox", `0 0 ${size.join(" ")}`);
-  const line = trail.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "polyline"));
   // The app lets go of a position that is not repeated.
   const repeat = setInterval(() => send({ ...held.last, phase: "move", time: Math.round(performance.now()) }), 2000);
-  held = { id: event.pointerId, tool: document.querySelector("[name=tool]:checked").value, line, repeat };
+  held = { id: event.pointerId, tool: document.querySelector("[name=tool]:checked").value, repeat };
   send(point(event, "down"));
 };
 view.onpointermove = event => {
@@ -90,6 +93,7 @@ get("logs").onchange = event => list.classList.toggle("quiet", !event.target.che
 async function status() {
   const details = await (await fetch("/status")).json();
   size = details.window;
+  if (size) trail.setAttribute("viewBox", `0 0 ${size.join(" ")}`);
   get("tools").hidden = Boolean(details.replays);
   return details;
 }
@@ -98,7 +102,6 @@ function show(line) {
   if (line.type === "image") {
     image.src = `/screens/${line.text.split(" ")[1]}.png`;
     view.hidden = false;
-    if (!held) trail.replaceChildren();
     get("empty").hidden = true;
     return;
   }
@@ -111,9 +114,29 @@ function show(line) {
   list.append(item);
   if (atEnd) list.scrollTop = list.scrollHeight;
 }
+const PRESS = 92, RELEASE = 93, PEN = 4;
+// Shows pen strokes as the app receives them, until a picture has them.
+function trace(event) {
+  if (event.type === "input" && event.input === "pen" && event.tool === PEN) {
+    if (event.event === PRESS) line = trail.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "polyline"));
+    line?.points.appendItem(Object.assign(trail.createSVGPoint(), { x: event.x, y: event.y }));
+    if (event.event === RELEASE) line = null;
+  }
+  if (event.type === "screen") for (const each of trail.children) if (each !== line) each.dataset.screen ??= event.screen;
+  if (event.type === "image") shown = event.screen;
+  if (event.type === "screen" || event.type === "image")
+    for (const each of [...trail.children]) if (each.dataset.screen <= shown) each.remove();
+}
+async function followPen(since) {
+  for (;;) {
+    const body = await (await fetch(`/events?since=${since}&wait=25`)).text();
+    for (const event of body.split("\n").filter(Boolean).map(JSON.parse)) { trace(event); since = event.n; }
+  }
+}
 async function follow() {
   const details = await status();
   get("project").textContent = document.title = details.project;
+  followPen(details.last_event);
   for (let since = 0; ;) {
     const body = await (await fetch(`/activity?since=${since}&wait=25`)).text();
     get("state").textContent = `Live on the ${details.on}`;
