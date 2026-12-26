@@ -132,6 +132,17 @@ class DevTest(ProjectCase):
         self.assertEqual(commands[4:], [tablet.HOLD, "systemctl stop theatre", removed])
         self.assertEqual((self.root / "after").read_text(), "pat\n")
 
+    def test_a_target_adds_arguments_and_hooks_learn_this_computers_address(self):
+        self.configure(
+            'args = ["--at=$ADDRESS"]\nbefore = "echo ADDRESS=$THEATRE_HOST >> $THEATRE_ENV"\n[modules]\nA = "ui"\n'
+            '[tablet]\ncommand = "cp elf notes"\nbinary = "notes"\nargs = ["--fullscreen"]\n'
+            '[mac]\ncommand = "cp elf app"\nbinary = "app"\nargs = ["--windowed"]\n'
+        )
+        self.dev()
+        self.assertTrue(self.commands()[2].endswith("/notes --at=127.0.0.1 --fullscreen"), self.commands()[2])
+        self.theatre("dev", "--project", str(self.root), "--on", "mac", "--port", "0", "--no-record")
+        self.assertEqual(self.remote[-1], ("--at=127.0.0.1", "--windowed"))
+
     def test_opens_a_browser_only_when_asked(self):
         self.configure(NATIVE_PROJECT)
         self.dev()

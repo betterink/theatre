@@ -4,6 +4,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QScreen>
 #include <QtGui/QTabletEvent>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
@@ -93,6 +94,7 @@ int main(int argc, char **argv) {
     auto &window = *qobject_cast<QWindow *>(engine.rootObjects().first());
     if (!wait("image") || !wait("screen")) return 1;
     if (!check("first screen", server.last("screen")["screen"] == 1)) return 1;
+    if (!check("upright content", server.last("screen")["turned"] == 0)) return 1;
     pen(window, QEvent::TabletPress, 0.25, 1234);
     if (!wait("input")) return 1;
     const QJsonObject press = server.last("input");
@@ -100,6 +102,10 @@ int main(int argc, char **argv) {
                           && press["pressure"] == 0.25 && press["tiltX"] == 1 && press["time"] == 1234))
         return 1;
 
+    // Each is a quarter turn clockwise from the next.
+    const QList<Qt::ScreenOrientation> turns{Qt::PortraitOrientation, Qt::LandscapeOrientation,
+                                             Qt::InvertedPortraitOrientation, Qt::InvertedLandscapeOrientation};
+    window.reportContentOrientationChange(turns[(turns.indexOf(window.screen()->primaryOrientation()) + 3) % 4]);
     window.setWidth(300);
     QKeyEvent key(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &key);
@@ -113,6 +119,7 @@ int main(int argc, char **argv) {
     while (server.last("screen")["screen"] != 2 && held.elapsed() < 5000)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
     if (!check("a screen after the pen lifts", server.last("screen")["screen"] == 2)) return 1;
+    if (!check("content turned a quarter clockwise", server.last("screen")["turned"] == 90)) return 1;
 
     std::atomic_bool working = true;
     std::thread worker([&working] {

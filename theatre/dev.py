@@ -32,12 +32,15 @@ def uninterrupted():
 
 
 @contextlib.contextmanager
-def hooks(project, on, runner):
-    """Runs the project's before and after commands. Lines before writes to $THEATRE_ENV become variables."""
+def hooks(project, on, host, runner):
+    """Runs the project's before and after commands. Lines before writes to $THEATRE_ENV become variables.
+
+    $THEATRE_HOST is the address the app reaches this computer at.
+    """
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / "env"
         file.touch()
-        variables = {"THEATRE_ENV": str(file), "THEATRE_ON": on}
+        variables = {"THEATRE_ENV": str(file), "THEATRE_ON": on, "THEATRE_HOST": host}
 
         def hook(command):
             runner(command, check=True, shell=True, cwd=project.root, env=os.environ | variables)
@@ -56,6 +59,10 @@ def hooks(project, on, runner):
 def environment(project, on, variables):
     env = project.env | getattr(project, on).env
     return {key: expand(value, variables) for key, value in env.items()}
+
+
+def arguments(project, on, variables):
+    return [expand(arg, variables) for arg in [*project.args, *getattr(project, on).args]]
 
 
 @contextlib.contextmanager
@@ -80,7 +87,7 @@ def run_on_mac(project, binary, connection, headless, variables, runner, output)
         env = os.environ | connection | {"QML_DISABLE_DISK_CACHE": "1", "QT_FORCE_STDERR_LOGGING": "1"}
         env |= {"QT_QPA_PLATFORM": "offscreen"} if headless else {}
         env |= environment(project, "mac", variables)
-        args = [expand(arg, variables) for arg in project.args]
+        args = arguments(project, "mac", variables)
         runner([str(binary), *args], check=False, cwd=folder, env=env, stdout=output, stderr=output)
 
 
@@ -94,7 +101,7 @@ def run_on_tablet(project, device, binary, connection, headless, variables, outp
             device.put(source, remote)
             sent.append(remote)
         env = connection | ({} if headless else TABLET_ENV) | environment(project, "tablet", variables)
-        args = [expand(arg, variables) for arg in project.args]
+        args = arguments(project, "tablet", variables)
         with device.running(f"{folder}/{binary.name}", env, args, headless):
             device.hold(output)
     finally:
@@ -123,7 +130,7 @@ def dev(project, args, runner, recording=None):
         device.check_free()
         host = args.host or mac_address(ssh_host(device.address))
     binary = None if paired else build.build(project, args.on, runner)
-    with contextlib.suppress(KeyboardInterrupt), hooks(project, args.on, runner) as variables:
+    with contextlib.suppress(KeyboardInterrupt), hooks(project, args.on, host, runner) as variables:
         env = environment(project, args.on, variables)
         session = None if args.no_record else sessions.create(project, args.on, args.headless, binary, env, recording)
         with output_of(session) as output, serving(project, host, args.port, session, recording) as url:
@@ -190,7 +197,7 @@ def host(args, runner):
 def launch(project, device):
     folder = f"{ROOT}/apps/{project.name}"
     env = TABLET_ENV | ({"THEATRE_APP": f"{folder}/app"} if project.app else {}) | environment(project, "tablet", {})
-    device.start(f"{folder}/{project.name}", env, [expand(arg, {}) for arg in project.args])
+    device.start(f"{folder}/{project.name}", env, arguments(project, "tablet", {}))
     print(f"started {project.name}; stop it with: theatre stop")
 
 
