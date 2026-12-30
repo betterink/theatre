@@ -17,8 +17,10 @@ Window {
             width: parent.width
             wrapMode: Text.Wrap
             font.pixelSize: 36
-            text: "On your computer, run\n\ntheatre pair " + window.launcher.addresses.join("\nor theatre pair ")
-                + "\n\nand enter this code. Once paired, theatre dev opens your app here."
+            text: "On your computer, run theatre dev in your project, choose " + window.launcher.name
+                + " and enter this code.\n\nOr run\n\ntheatre pair "
+                + window.launcher.addresses.join("\nor theatre pair ")
+                + "\n\nOnce paired, theatre dev opens your app here."
         }
         Text { text: window.launcher.code; font.pixelSize: 120; font.letterSpacing: 12 }
         Row {

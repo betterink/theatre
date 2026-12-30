@@ -123,7 +123,7 @@ def run_on_host(host, url, session):
 def dev(project, args, runner, recording=None):
     on_tablet = args.on == "tablet"
     pairable = on_tablet and project.app and not (args.tablet or args.headless or recording)
-    paired = pairing.paired_host() if pairable else None
+    paired = pairing.choose(args.device, input if sys.stdin.isatty() else None) if pairable else None
     host = args.host or (paired.address if paired else "127.0.0.1")
     if on_tablet and not paired:
         device = Tablet(choose(args.tablet), runner)
