@@ -3,6 +3,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QMessageAuthenticationCode>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QSettings>
 #include <QtNetwork/QNetworkInterface>
@@ -10,7 +11,7 @@
 #include <utility>
 
 namespace {
-constexpr int protocol = 1;
+constexpr int protocol = 2;
 constexpr quint16 port = 8432;
 constexpr int attempts = 5;
 constexpr qsizetype longestRequest = 4096;
@@ -23,6 +24,27 @@ QStringList pairedTokens() {
 void addPairedToken(const QString &token) {
     QSettings settings(QDir::homePath() + "/.theatre-host.ini", QSettings::IniFormat);
     settings.setValue("tokens", settings.value("tokens").toStringList() << token);
+}
+
+QString randomHex(qsizetype bytes) {
+    QByteArray random(bytes, Qt::Uninitialized);
+    QRandomGenerator::system()->generate(random.begin(), random.end());
+    return QString::fromLatin1(random.toHex());
+}
+
+QString hostId() {
+    QSettings settings(QDir::homePath() + "/.theatre-host.ini", QSettings::IniFormat);
+    if (!settings.contains("id")) settings.setValue("id", randomHex(8));
+    return settings.value("id").toString();
+}
+
+bool proves(const QString &proof, const QByteArray &message) {
+    for (const QString &token : pairedTokens()) {
+        const QByteArray key = QByteArray::fromHex(token.toLatin1());
+        if (QMessageAuthenticationCode::hash(message, key, QCryptographicHash::Sha256).toHex() == proof.toLatin1())
+            return true;
+    }
+    return false;
 }
 } // namespace
 
@@ -86,12 +108,20 @@ QJsonObject Launcher::answer(QTcpSocket *socket, const QJsonObject &request) {
     if (request["protocol"].toInt() != protocol)
         return {{"error", QString("this host speaks version %1; update it with: theatre host").arg(protocol)}};
     if (request.contains("pair")) return pair(request["pair"].toString());
-    const QString token = request["token"].toString();
-    if (token.isEmpty() || !pairedTokens().contains(token)) return {{"error", "not paired; run: theatre pair"}};
+    if (request.contains("challenge")) {
+        const QString nonce = randomHex(16);
+        socket->setProperty("nonce", nonce);
+        return {{"nonce", nonce}};
+    }
+    const QString nonce = socket->property("nonce").toString();
+    socket->setProperty("nonce", QString());
+    const QString open = request["open"].toString(), session = request["session"].toString();
+    if (nonce.isEmpty() || !proves(request["proof"].toString(), QStringList{nonce, open, session}.join('\n').toUtf8()))
+        return {{"error", "not paired; run: theatre pair"}};
     if (m_app) return {{"error", "another app is open"}};
-    const QUrl server(request["open"].toString());
+    const QUrl server(open);
     if (server.scheme() != "http") return {{"error", "expected an http address to open"}};
-    start(socket, server, request["session"].toString());
+    start(socket, server, session);
     return {{"qt", qVersion()}};
 }
 
@@ -101,11 +131,9 @@ QJsonObject Launcher::pair(const QString &code) {
         return {{"error", "wrong code"}};
     }
     renewCode();
-    QByteArray random(32, Qt::Uninitialized);
-    QRandomGenerator::system()->generate(random.begin(), random.end());
-    const QString token = QString::fromLatin1(random.toHex());
+    const QString token = randomHex(32);
     addPairedToken(token);
-    return {{"token", token}};
+    return {{"token", token}, {"id", hostId()}};
 }
 
 void Launcher::start(QTcpSocket *socket, const QUrl &server, const QString &session) {
