@@ -1,0 +1,16 @@
+# Read by the release-tablet skill, which builds, signs and installs main on the tablet.
+name = "theatre-host"
+title = "Theatre"
+description = "Opens Theatre development builds"
+build = """python3 -c 'from theatre.build import host; host("tablet")'"""
+test = """
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+uv run --no-project --with 'playwright>=1.66' python -m unittest discover -s tests
+"""
+binary = "~/.theatre/host/tablet/host/theatre-host"
+unit = "theatre"
+
+[env]
+THEATRE_LISTEN = "10.11.99.1"
