@@ -1,4 +1,7 @@
+import base64
 import contextlib
+import hashlib
+import json
 import os
 import signal
 import subprocess
@@ -110,8 +113,25 @@ def run_on_tablet(project, device, binary, connection, headless, variables, outp
                 device.run("rm", "-f", *sent, check=False)
 
 
-def run_on_host(host, url, session):
-    pairing.open_app(host, url, session.token if session else "")
+def manifest(project, variables):
+    """Describes the project to the host, which runs the installed binary of a project with its own C++."""
+    if project.app:
+        return json.dumps({"name": project.name, "native": False})
+    built = build.binary_path(project, "tablet")
+    files = {name: project.root / expand(source, variables) for name, source in project.files.items()}
+    app = {
+        "name": project.name,
+        "native": True,
+        "binary": hashlib.sha256(built.read_bytes()).hexdigest() if built.is_file() else "",
+        "args": arguments(project, "tablet", variables),
+        "env": environment(project, "tablet", variables),
+        "files": {name: base64.b64encode(file.read_bytes()).decode() for name, file in files.items()},
+    }
+    return json.dumps(app)
+
+
+def run_on_host(host, url, session, app):
+    pairing.open_app(host, url, session.token if session else "", app)
     print("opened on the paired tablet", file=sys.stderr)
     seen = 0
     while not host.closed(wait=0.2):
@@ -122,7 +142,7 @@ def run_on_host(host, url, session):
 
 def dev(project, args, runner, recording=None):
     on_tablet = args.on == "tablet"
-    pairable = on_tablet and project.app and not (args.tablet or args.headless or recording)
+    pairable = on_tablet and not (args.tablet or args.headless or recording)
     paired = pairing.choose(args.device, input if sys.stdin.isatty() else None) if pairable else None
     host = args.host or (paired.address if paired else "127.0.0.1")
     if on_tablet and not paired:
@@ -145,7 +165,7 @@ def dev(project, args, runner, recording=None):
             connection |= {"THEATRE_REPLAY": "1"} if recording else {}
             if paired:
                 with contextlib.closing(paired):
-                    run_on_host(paired, url, session)
+                    run_on_host(paired, url, session, manifest(project, variables))
             elif on_tablet:
                 run_on_tablet(project, device, binary, connection, args.headless, variables, output)
             else:
