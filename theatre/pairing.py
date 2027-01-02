@@ -1,3 +1,5 @@
+import contextlib
+import hmac
 import json
 import socket
 import sys
@@ -5,14 +7,15 @@ import sys
 from theatre.tablet import USB, save_settings, settings
 
 PORT = 8432
-PROTOCOL = 1
+PROTOCOL = 2
 PING = 5
 
 
 class Host:
     """A connection to the theatre host on the tablet. The app it opened closes with it."""
 
-    def __init__(self, address, timeout=5):
+    def __init__(self, address, timeout=5, token=None):
+        self.token = token
         host, _, port = address.partition(":")
         self.socket = socket.create_connection((host, int(port or PORT)), timeout)
         self.address = self.socket.getsockname()[0]
@@ -48,23 +51,27 @@ def pair(address, read=input):
     except OSError as error:
         sys.exit(f"no theatre host at {address} ({error}). Start it on the tablet with: theatre host")
     try:
-        token = host.ask(pair=read("Code shown on the tablet: ").strip())["token"]
+        reply = host.ask(pair=read("Code shown on the tablet: ").strip())
     finally:
         host.close()
-    save_settings(host=address, token=token)
+    paired = {reply["id"]: {"host": address, "token": reply["token"]}}
+    save_settings(tablets=settings().get("tablets", {}) | paired)
     print(f"paired with {address}")
 
 
 def paired_host():
-    """The paired tablet's host, or None when there is none or it is not running."""
-    saved = settings()
-    if "token" not in saved:
-        return None
-    try:
-        return Host(saved["host"], timeout=2)
-    except OSError:
-        return None
+    """The host of a paired tablet, or None when there is none or none is running."""
+    for tablet in settings().get("tablets", {}).values():
+        with contextlib.suppress(OSError):
+            return Host(tablet["host"], timeout=2, token=tablet["token"])
+    return None
+
+
+def proof(token, nonce, url, session):
+    message = "\n".join((nonce, url, session)).encode()
+    return hmac.new(bytes.fromhex(token), message, "sha256").hexdigest()
 
 
 def open_app(host, url, session):
-    host.ask(token=settings()["token"], open=url, session=session)
+    nonce = host.ask(challenge=True)["nonce"]
+    host.ask(open=url, session=session, proof=proof(host.token, nonce, url, session))

@@ -71,10 +71,20 @@ class PairingTest(unittest.TestCase):
         self.assertEqual(tablet.settings(), {})
 
     def test_refuses_an_unpaired_computer_and_another_version(self):
-        for request, message in ({"token": "x", "open": "http://127.0.0.1/"}, "not paired"), ({"protocol": 2}, "version 1"):
+        for request, message in ({"proof": "x", "open": "http://127.0.0.1/"}, "not paired"), ({"protocol": 1}, "version 2"):
             host = pairing.Host("127.0.0.1")
             with contextlib.closing(host), self.assertRaisesRegex(SystemExit, message):
                 host.ask(**request)
+
+    def test_a_proof_opens_only_its_own_address_and_only_once(self):
+        self.pair(CODE)
+        host = pairing.paired_host()
+        self.addCleanup(host.close)
+        url = "http://127.0.0.1:9/"
+        proof = pairing.proof(host.token, host.ask(challenge=True)["nonce"], url, "")
+        for address in "http://127.0.0.2:9/", url:
+            with self.assertRaisesRegex(SystemExit, "not paired"):
+                host.ask(open=address, session="", proof=proof)
 
     def test_dev_opens_reloads_and_ends_with_the_app(self):
         self.pair(CODE)
