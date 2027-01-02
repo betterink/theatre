@@ -30,11 +30,11 @@ class Host:
         return reply
 
     def closed(self, wait=PING):
-        """Tells the host that this side is alive. True once the app has closed."""
+        """Tells the host that this side is alive. True once the host has closed the connection."""
         try:
             self.socket.sendall(b"\n")
             self.socket.settimeout(wait)
-            return self.socket.recv(1, socket.MSG_PEEK) == b""
+            return self.socket.recv(4096) == b""
         except TimeoutError:
             return False
         except OSError:
@@ -136,7 +136,7 @@ def proof(token, nonce, url, session, app):
     return hmac.new(bytes.fromhex(token), message, "sha256").hexdigest()
 
 
-def open_app(host, url, session, app):
-    """app: the JSON text that describes the project to the host."""
+def open_app(host, url, session, app, offer=False):
+    """app: the JSON text that describes the project to the host. offer: list it on the launcher instead."""
     nonce = host.ask(challenge=True)["nonce"]
-    host.ask(open=url, session=session, app=app, proof=proof(host.token, nonce, url, session, app))
+    host.ask(open=url, session=session, app=app, offer=offer, proof=proof(host.token, nonce, url, session, app))

@@ -1,9 +1,11 @@
 import base64
 import contextlib
+import functools
 import hashlib
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -19,6 +21,9 @@ from theatre.tablet import ROOT, USB, Tablet, choose, mac_address, ssh_host
 from theatre.viewer import Viewer
 
 POLL = 0.1
+# Between looks for a host whose launcher is not up.
+AWAY = 2
+COMPUTER = socket.gethostname().partition(".")[0]
 # Pen input, and no xovi in the app.
 TABLET_ENV = {"QT_QPA_GENERIC_PLUGINS": "evdevtablet", "LD_PRELOAD": ""}
 
@@ -116,11 +121,12 @@ def run_on_tablet(project, device, binary, connection, headless, variables, outp
 def manifest(project, variables):
     """Describes the project to the host, which runs the installed binary of a project with its own C++."""
     if project.app:
-        return json.dumps({"name": project.name, "native": False})
+        return json.dumps({"name": project.name, "computer": COMPUTER, "native": False})
     built = build.binary_path(project, "tablet")
     files = {name: project.root / expand(source, variables) for name, source in project.files.items()}
     app = {
         "name": project.name,
+        "computer": COMPUTER,
         "native": True,
         "binary": hashlib.sha256(built.read_bytes()).hexdigest() if built.is_file() else "",
         "args": arguments(project, "tablet", variables),
@@ -130,14 +136,22 @@ def manifest(project, variables):
     return json.dumps(app)
 
 
-def run_on_host(host, url, session, app):
-    pairing.open_app(host, url, session.token if session else "", app)
-    print("opened on the paired tablet", file=sys.stderr)
-    seen = 0
-    while not host.closed(wait=0.2):
-        seen = session.print_log(seen, wait=1) if session else time.sleep(1)
-    if session:
-        session.print_log(seen, wait=0)
+def run_on_host(host, find, url, session, app):
+    """Opens the app on the host. Each time it closes, the launcher lists it to be opened again."""
+    seen, offer = 0, False
+    try:
+        while True:
+            with contextlib.closing(host):
+                pairing.open_app(host, url, session.token if session else "", app, offer)
+                print("listed on the tablet's launcher" if offer else "opened on the paired tablet", file=sys.stderr)
+                while not host.closed(wait=0.2):
+                    seen = session.print_log(seen, wait=1) if session else time.sleep(1)
+            offer = True
+            while not (host := find()):
+                time.sleep(AWAY)
+    finally:
+        if session:
+            session.print_log(seen, wait=0)
 
 
 def dev(project, args, runner, recording=None):
@@ -164,8 +178,8 @@ def dev(project, args, runner, recording=None):
             connection = {"THEATRE_SERVER": url} | ({"THEATRE_SESSION": session.token} if session else {})
             connection |= {"THEATRE_REPLAY": "1"} if recording else {}
             if paired:
-                with contextlib.closing(paired):
-                    run_on_host(paired, url, session, manifest(project, variables))
+                again = functools.partial(pairing.choose, args.device)
+                run_on_host(paired, again, url, session, manifest(project, variables))
             elif on_tablet:
                 run_on_tablet(project, device, binary, connection, args.headless, variables, output)
             else:

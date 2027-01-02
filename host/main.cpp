@@ -26,7 +26,7 @@ int show(int argc, char **argv, QByteArray &handoff, QString &self) {
     if (server.isEmpty() && installed.isEmpty()) {
         app.setQuitOnLastWindowClosed(false);
         Launcher launcher(display, QHostAddress(qEnvironmentVariable("THEATRE_LISTEN", "10.11.99.1")),
-                          qEnvironmentVariable("THEATRE_TEST_CODE"));
+                          qEnvironmentVariable("THEATRE_TEST_CODE"), qEnvironmentVariableIsSet("THEATRE_TEST_TAP"));
         Beacon beacon(launcher, qEnvironmentVariable("THEATRE_MDNS_PORT", "5353").toUShort());
         engine.setInitialProperties({{"launcher", QVariant::fromValue(&launcher)}});
         engine.loadFromModule("Theatre.Host", "Launcher");

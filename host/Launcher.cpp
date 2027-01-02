@@ -1,6 +1,7 @@
 #include "Launcher.h"
 #include <QtCore/QCoreApplication>
 #include <QtCore/QCryptographicHash>
+#include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
@@ -19,6 +20,7 @@ constexpr int protocol = 2;
 constexpr int attempts = 5;
 constexpr qsizetype longestRequest = 1 << 20;
 constexpr std::chrono::seconds silence(15);
+constexpr std::chrono::seconds watch(5);
 
 QStringList pairedTokens() {
     return QSettings(QDir::homePath() + "/.theatre-host.ini", QSettings::IniFormat).value("tokens").toStringList();
@@ -59,8 +61,8 @@ struct Launcher::App {
     }
 };
 
-Launcher::Launcher(Display &display, const QHostAddress &address, const QString &code)
-    : m_display(display), m_address(address) {
+Launcher::Launcher(Display &display, const QHostAddress &address, const QString &code, bool tap)
+    : m_display(display), m_address(address), m_tap(tap) {
     const QSettings settings(QDir::homePath() + "/.theatre-host.ini", QSettings::IniFormat);
     m_wifi = address == QHostAddress::AnyIPv4 || settings.value("wifi").toBool();
     if (code.isEmpty()) renewCode();
@@ -68,6 +70,8 @@ Launcher::Launcher(Display &display, const QHostAddress &address, const QString 
     m_silence.setSingleShot(true);
     m_silence.setInterval(silence);
     connect(&m_silence, &QTimer::timeout, this, &Launcher::close);
+    connect(&m_watch, &QTimer::timeout, this, &Launcher::dropSilentOffers);
+    m_watch.start(watch);
     connect(&m_tcp, &QTcpServer::newConnection, this, [this] {
         while (QTcpSocket *socket = m_tcp.nextPendingConnection())
             accept(socket);
@@ -117,11 +121,13 @@ void Launcher::accept(QTcpSocket *socket) {
     connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
     connect(socket, &QTcpSocket::disconnected, this, [this, socket] {
         if (socket == m_owner) close();
+        forget(socket);
     });
     connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
         while (socket->canReadLine()) {
             const QByteArray line = socket->readLine();
             if (socket == m_owner) m_silence.start();
+            socket->setProperty("heard", QDateTime::currentMSecsSinceEpoch());
             if (line == "\n") continue;
             const QJsonObject reply = answer(socket, QJsonDocument::fromJson(line).object());
             socket->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
@@ -146,26 +152,71 @@ QJsonObject Launcher::answer(QTcpSocket *socket, const QJsonObject &request) {
     const QByteArray proved = QStringList{nonce, open, session, app}.join('\n').toUtf8();
     if (nonce.isEmpty() || !proves(request["proof"].toString(), proved))
         return {{"error", "not paired; run: theatre pair"}};
-    if (m_app) return {{"error", "another app is open"}};
     const QUrl server(open);
     if (server.scheme() != "http") return {{"error", "expected an http address to open"}};
     const QJsonObject described = QJsonDocument::fromJson(app.toUtf8()).object();
-    if (described["native"].toBool()) return run(socket, server, session, described);
+    if (!request["offer"].toBool()) return openApp(socket, server, session, described);
+    if (const QString refused = refusal(described); !refused.isEmpty()) return {{"error", refused}};
+    forget(socket);
+    m_offers.append({socket, server, session, described});
+    emit offersChanged();
+    if (m_tap) QTimer::singleShot(0, this, [this] { openOffer(0); });
+    return {{"qt", qVersion()}};
+}
+
+QStringList Launcher::offers() const {
+    QStringList labels;
+    for (const Offer &offer : m_offers)
+        labels << offer.app["name"].toString() + " on " + offer.app["computer"].toString();
+    return labels;
+}
+
+void Launcher::openOffer(int index) {
+    if (index < 0 || index >= m_offers.size()) return;
+    const Offer offer = m_offers.takeAt(index);
+    emit offersChanged();
+    const QJsonObject reply = openApp(offer.socket, offer.server, offer.session, offer.app);
+    offer.socket->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void Launcher::forget(QTcpSocket *socket) {
+    if (m_offers.removeIf([socket](const Offer &offer) { return offer.socket == socket; })) emit offersChanged();
+}
+
+void Launcher::dropSilentOffers() {
+    const qint64 oldest = QDateTime::currentMSecsSinceEpoch() - std::chrono::milliseconds(silence).count();
+    const QList<Offer> offers = m_offers;
+    for (const Offer &offer : offers)
+        if (offer.socket->property("heard").toLongLong() < oldest) offer.socket->abort();
+}
+
+QJsonObject Launcher::openApp(QTcpSocket *socket, const QUrl &server, const QString &session,
+                              const QJsonObject &app) {
+    if (m_app) return {{"error", "another app is open"}};
+    if (app["native"].toBool()) return run(socket, server, session, app);
     start(socket, server, session);
     return {{"qt", qVersion()}};
 }
 
-QJsonObject Launcher::run(QTcpSocket *socket, const QUrl &server, const QString &session, const QJsonObject &app) {
+QString Launcher::refusal(const QJsonObject &app) const {
+    if (!app["native"].toBool()) return {};
     const QString name = app["name"].toString();
-    const QDir folder(QDir::homePath() + "/theatre/apps/" + name);
-    QFile binary(folder.filePath(name));
+    QFile binary(QDir::homePath() + "/theatre/apps/" + name + '/' + name);
     if (!isFileName(name) || !binary.open(QIODevice::ReadOnly))
-        return {{"error", name + " is not installed on the tablet; run: theatre deploy"}};
+        return name + " is not installed on the tablet; run: theatre deploy";
     QCryptographicHash hash(QCryptographicHash::Sha256);
     hash.addData(&binary);
     const QString built = app["binary"].toString();
     if (!built.isEmpty() && built != hash.result().toHex())
-        return {{"error", name + " on the tablet is not this computer's build; run: theatre deploy"}};
+        return name + " on the tablet is not this computer's build; run: theatre deploy";
+    return {};
+}
+
+QJsonObject Launcher::run(QTcpSocket *socket, const QUrl &server, const QString &session, const QJsonObject &app) {
+    if (const QString refused = refusal(app); !refused.isEmpty()) return {{"error", refused}};
+    const QString name = app["name"].toString();
+    const QDir folder(QDir::homePath() + "/theatre/apps/" + name);
+    const QFileInfo binary(folder.filePath(name));
     QJsonArray files;
     const QJsonObject sent = app["files"].toObject();
     for (auto each = sent.begin(); each != sent.end(); ++each) {
@@ -182,7 +233,7 @@ QJsonObject Launcher::run(QTcpSocket *socket, const QUrl &server, const QString 
     env["QML_DISABLE_DISK_CACHE"] = "1";
     // The copy stays open when this launcher closes the socket.
     m_handoff = QJsonDocument(QJsonObject{{"socket", dup(int(socket->socketDescriptor()))},
-                                          {"binary", binary.fileName()},
+                                          {"binary", binary.filePath()},
                                           {"args", app["args"]},
                                           {"env", env},
                                           {"files", files}})

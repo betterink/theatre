@@ -1,3 +1,4 @@
+import _thread
 import contextlib
 import io
 import json
@@ -57,12 +58,20 @@ class PairingTest(unittest.TestCase):
             self.mdns = "127.0.0.1", free.getsockname()[1]
         env |= {"THEATRE_MDNS_PORT": str(self.mdns[1])}
         self.enterContext(mock.patch.object(discovery, "MDNS", self.mdns))
-        self.host = subprocess.Popen([HOST], env=os.environ | env, stderr=subprocess.PIPE, text=True)
-        self.addCleanup(self.host.stderr.close)
-        self.addCleanup(self.host.wait)
-        self.addCleanup(self.host.kill)
+        self.env = os.environ | env
+        self.host = self.start_host()
+
+    def start_host(self, **env):
+        host = subprocess.Popen([HOST], env=self.env | env, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(host.stderr.close)
+        self.addCleanup(host.wait)
+        self.addCleanup(host.kill)
+        self.until(lambda: discovery.browse(0.05))
+        return host
+
+    def until(self, done):
         deadline = time.monotonic() + 10
-        while not discovery.browse(0.05):
+        while not done():
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.05)
 
@@ -108,7 +117,8 @@ class PairingTest(unittest.TestCase):
         pairing.open_app(host, "http://127.0.0.1:9/", "", "")
         self.assertTrue(discovery.browse(0.3)[0]["busy"])
 
-    def dev(self, *options):
+    def dev(self, *options, opens=1):
+        """Runs theatre dev, edits the app once it shows, and interrupts after the app has closed."""
         self.label("first")
         output = io.StringIO()
 
@@ -117,6 +127,10 @@ class PairingTest(unittest.TestCase):
             while "shows first" not in output.getvalue() and time.monotonic() < deadline:
                 time.sleep(0.05)
             self.label("last")
+            while output.getvalue().count("shows last") < opens and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.3)
+            _thread.interrupt_main()
 
         editor = threading.Thread(target=edit)
         editor.start()
@@ -124,7 +138,18 @@ class PairingTest(unittest.TestCase):
             cli.main(["dev", "--project", str(self.root), "--port", "0", "--viewer-port", "0", *options])
         editor.join()
         self.assertRegex(output.getvalue(), r"(?s)opened on the paired tablet.*shows first.*shows last")
+        self.until(lambda: not discovery.browse(0.05)[0]["busy"])
         return output.getvalue()
+
+    def test_dev_lists_the_app_on_the_launcher_after_it_closes_to_be_opened_again(self):
+        self.pair(CODE)
+        output = self.dev()
+        self.assertIn("listed on the tablet's launcher", output)
+        self.assertEqual(output.count("shows last"), 1)
+        self.host.kill()
+        self.host.wait()
+        self.start_host(THEATRE_TEST_TAP="1")
+        self.assertGreater(self.dev(opens=2).count("shows last"), 1)
 
     def test_dev_lists_a_new_tablet_pairs_with_it_and_then_opens_without_asking(self):
         [found] = discovery.browse(0.3)
@@ -172,21 +197,30 @@ class PairingTest(unittest.TestCase):
         installed.chmod(0o700)
         return project, installed
 
-    def dev_tool(self, project):
+    def dev_tool(self, project, ran=None):
+        """Runs theatre dev for the project, and interrupts once the file that its app writes is there."""
+
+        def interrupt():
+            deadline = time.monotonic() + 10
+            while not ran.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            _thread.interrupt_main()
+
+        waiting = threading.Thread(target=interrupt if ran else str)
+        waiting.start()
         with contextlib.redirect_stderr(io.StringIO()):
             cli.main(["dev", "--project", str(project), "--port", "0", "--viewer-port", "0"])
+        waiting.join()
 
     def test_dev_runs_an_installed_app_with_its_files_and_returns_to_the_launcher(self):
         self.pair(CODE)
         project, installed = self.native('#!/bin/sh\necho "$@" $MODE $THEATRE_SERVER $(cat connection.json) > ran\n')
         for _ in range(2):
-            self.dev_tool(project)
+            self.dev_tool(project, installed.with_name("ran"))
+            self.until(lambda: not installed.with_name("connection.json").exists())
             self.assertRegex(installed.with_name("ran").read_text(), r"^--flag dev http://127\.0\.0\.1:\d+/ secret$")
-            self.assertFalse(installed.with_name("connection.json").exists())
             installed.with_name("ran").unlink()
-            deadline = time.monotonic() + 10
-            while not discovery.browse(0.05):
-                self.assertLess(time.monotonic(), deadline)
+            self.until(lambda: discovery.browse(0.05))
 
     def test_refuses_an_app_that_is_missing_or_not_this_computers_build(self):
         self.pair(CODE)

@@ -23,6 +23,19 @@ Window {
                 + "\n\nOnce paired, theatre dev opens your app here."
         }
         Text { text: window.launcher.code; font.pixelSize: 120; font.letterSpacing: 12 }
+        Text { text: "Development servers"; font.pixelSize: 36; visible: window.launcher.offers.length > 0 }
+        Repeater {
+            model: window.launcher.offers
+            Rectangle {
+                required property string modelData
+                required property int index
+                width: parent.width
+                height: 96
+                border.width: 3
+                Text { anchors.centerIn: parent; text: parent.modelData; font.pixelSize: 36 }
+                TapHandler { onTapped: window.launcher.openOffer(parent.index) }
+            }
+        }
         Row {
             spacing: 32
             Rectangle {
