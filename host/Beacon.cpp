@@ -1,5 +1,4 @@
 #include "Beacon.h"
-#include <QtCore/QSysInfo>
 #include <QtCore/QtEndian>
 #include <QtNetwork/QNetworkDatagram>
 #include <QtNetwork/QNetworkInterface>
@@ -61,7 +60,7 @@ QByteArray readName(const QByteArray &packet, qsizetype &offset) {
 
 Beacon::Beacon(const Launcher &launcher, quint16 port)
     : m_launcher(launcher),
-      m_instance(QSysInfo::machineHostName().section('.', 0, 0).toUtf8() + '-' + launcher.id().left(4).toLatin1()),
+      m_instance(launcher.name().toUtf8()),
       m_host("theatre-" + launcher.id().toLatin1() + ".local") {
     m_socket.bind(QHostAddress::AnyIPv4, port, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint);
     connect(&m_socket, &QUdpSocket::readyRead, this, &Beacon::read);

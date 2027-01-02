@@ -16,6 +16,7 @@ class Launcher : public QObject {
     Q_PROPERTY(QStringList addresses READ addresses NOTIFY addressesChanged)
     Q_PROPERTY(bool wifi READ wifi WRITE setWifi NOTIFY addressesChanged)
     Q_PROPERTY(bool open READ isOpen NOTIFY openChanged)
+    Q_PROPERTY(QString name READ name CONSTANT)
 public:
     static constexpr quint16 port = 8432;
     // address: where to listen while Wi-Fi is off. code: the first pairing code, random when empty
@@ -25,6 +26,7 @@ public:
     QStringList addresses() const { return m_addresses; }
     bool isOpen() const { return bool(m_app); }
     QString id() const;
+    QString name() const;
     bool wifi() const { return m_wifi; }
     void setWifi(bool wifi);
 signals:

@@ -6,6 +6,7 @@
 #include <QtCore/QMessageAuthenticationCode>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QSettings>
+#include <QtCore/QSysInfo>
 #include <QtNetwork/QNetworkInterface>
 #include <chrono>
 #include <utility>
@@ -93,6 +94,10 @@ QString Launcher::id() const {
     QSettings settings(QDir::homePath() + "/.theatre-host.ini", QSettings::IniFormat);
     if (!settings.contains("id")) settings.setValue("id", randomHex(8));
     return settings.value("id").toString();
+}
+
+QString Launcher::name() const {
+    return QSysInfo::machineHostName().section('.', 0, 0) + '-' + id().left(4);
 }
 
 void Launcher::renewCode() {

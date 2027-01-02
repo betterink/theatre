@@ -53,7 +53,7 @@ def parser():
     host = commands.add_parser("host", help="start the app on the tablet that opens QML-only projects")
     host.add_argument("--wifi", action="store_true", help="accept computers on Wi-Fi, not only over USB")
     pair = commands.add_parser("pair", help="pair with the theatre host on the tablet")
-    pair.add_argument("address", nargs="?", help="IP or IP:PORT shown on the tablet; default: the USB address")
+    pair.add_argument("address", nargs="?", help="IP or IP:PORT shown on the tablet; default: a tablet found on the network, or the USB address")
     again = commands.add_parser("replay", help="repeat a recorded session and compare its screens")
     again.add_argument("session", nargs="?", help="session folder or name; default: the latest one")
     again.add_argument("--on", choices=["tablet", "mac"], help="default: where it was recorded")
@@ -71,6 +71,7 @@ def parser():
         command.add_argument("--host", help="address of this computer that the tablet can reach; found by default")
         command.add_argument("--port", type=int, default=8431)
     start.add_argument("--no-record", action="store_true", help="do not record input, events and logs")
+    start.add_argument("--device", metavar="NAME", help="name or id of a tablet found on the network")
     return parser
 
 

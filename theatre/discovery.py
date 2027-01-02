@@ -52,13 +52,13 @@ def parse(packet):
     return {"name": found["name"], "port": found["port"], "id": found["id"], "busy": found["busy"] == "1"}
 
 
-def browse(wait=1, target=MDNS):
+def browse(wait=1):
     """The theatre hosts that answer within wait seconds, each with its id, name, address and busy."""
     query = struct.pack("!6H", 0, 0, 1, 0, 0, 0) + encode(SERVICE) + struct.pack("!2H", PTR, 1)
     hosts = {}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asking:
         try:
-            asking.sendto(query, target)
+            asking.sendto(query, MDNS)
         except OSError:
             return []
         deadline = time.monotonic() + wait
