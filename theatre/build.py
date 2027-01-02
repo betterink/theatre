@@ -44,6 +44,14 @@ def host(on, runner=subprocess.run):
     return folder / "host/theatre-host"
 
 
+def binary_path(project, on):
+    """Where a build puts the binary of a project that has its own C++."""
+    target = getattr(project, on)
+    if target.command:
+        return project.root / target.binary
+    return project.root / "build" / f"theatre-{on}" / (target.binary or project.build.binary)
+
+
 def build(project, on, runner=subprocess.run):
     """Builds the project for the Mac or the tablet and returns its binary."""
     if project.app:
@@ -51,12 +59,11 @@ def build(project, on, runner=subprocess.run):
     target = getattr(project, on)
     if target.command:
         runner(target.command.replace("{theatre}", str(NATIVE)), check=True, shell=True, cwd=project.root)
-        binary = project.root / target.binary
     else:
         folder = project.root / "build" / f"theatre-{on}"
         options = [*project.build.options, *target.options]
         cmake((project.root / project.build.source).resolve(), folder, project.build.target, options, on, runner)
-        binary = folder / (target.binary or project.build.binary)
+    binary = binary_path(project, on)
     if not binary.is_file():
         sys.exit(f"the build did not produce {binary}")
     # ELF header: 64-bit little-endian for machine 183, AArch64.

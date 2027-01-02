@@ -1,6 +1,8 @@
 #include "Launcher.h"
 #include <QtCore/QCoreApplication>
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QMessageAuthenticationCode>
@@ -9,12 +11,13 @@
 #include <QtCore/QSysInfo>
 #include <QtNetwork/QNetworkInterface>
 #include <chrono>
+#include <unistd.h>
 #include <utility>
 
 namespace {
 constexpr int protocol = 2;
 constexpr int attempts = 5;
-constexpr qsizetype longestRequest = 4096;
+constexpr qsizetype longestRequest = 1 << 20;
 constexpr std::chrono::seconds silence(15);
 
 QStringList pairedTokens() {
@@ -30,6 +33,10 @@ QString randomHex(qsizetype bytes) {
     QByteArray random(bytes, Qt::Uninitialized);
     QRandomGenerator::system()->generate(random.begin(), random.end());
     return QString::fromLatin1(random.toHex());
+}
+
+bool isFileName(const QString &name) {
+    return !name.isEmpty() && !name.contains('/') && !name.startsWith('.');
 }
 
 bool proves(const QString &proof, const QByteArray &message) {
@@ -135,12 +142,52 @@ QJsonObject Launcher::answer(QTcpSocket *socket, const QJsonObject &request) {
     const QString nonce = socket->property("nonce").toString();
     socket->setProperty("nonce", QString());
     const QString open = request["open"].toString(), session = request["session"].toString();
-    if (nonce.isEmpty() || !proves(request["proof"].toString(), QStringList{nonce, open, session}.join('\n').toUtf8()))
+    const QString app = request["app"].toString();
+    const QByteArray proved = QStringList{nonce, open, session, app}.join('\n').toUtf8();
+    if (nonce.isEmpty() || !proves(request["proof"].toString(), proved))
         return {{"error", "not paired; run: theatre pair"}};
     if (m_app) return {{"error", "another app is open"}};
     const QUrl server(open);
     if (server.scheme() != "http") return {{"error", "expected an http address to open"}};
+    const QJsonObject described = QJsonDocument::fromJson(app.toUtf8()).object();
+    if (described["native"].toBool()) return run(socket, server, session, described);
     start(socket, server, session);
+    return {{"qt", qVersion()}};
+}
+
+QJsonObject Launcher::run(QTcpSocket *socket, const QUrl &server, const QString &session, const QJsonObject &app) {
+    const QString name = app["name"].toString();
+    const QDir folder(QDir::homePath() + "/theatre/apps/" + name);
+    QFile binary(folder.filePath(name));
+    if (!isFileName(name) || !binary.open(QIODevice::ReadOnly))
+        return {{"error", name + " is not installed on the tablet; run: theatre deploy"}};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(&binary);
+    const QString built = app["binary"].toString();
+    if (!built.isEmpty() && built != hash.result().toHex())
+        return {{"error", name + " on the tablet is not this computer's build; run: theatre deploy"}};
+    QJsonArray files;
+    const QJsonObject sent = app["files"].toObject();
+    for (auto each = sent.begin(); each != sent.end(); ++each) {
+        QFile file(folder.filePath(each.key()));
+        if (!isFileName(each.key()) || each.key() == name || !file.open(QIODevice::WriteOnly))
+            return {{"error", "cannot write the file " + each.key()}};
+        file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        file.write(QByteArray::fromBase64(each.value().toString().toLatin1()));
+        files << file.fileName();
+    }
+    QJsonObject env = app["env"].toObject();
+    env["THEATRE_SERVER"] = server.toString();
+    env["THEATRE_SESSION"] = session;
+    env["QML_DISABLE_DISK_CACHE"] = "1";
+    // The copy stays open when this launcher closes the socket.
+    m_handoff = QJsonDocument(QJsonObject{{"socket", dup(int(socket->socketDescriptor()))},
+                                          {"binary", binary.fileName()},
+                                          {"args", app["args"]},
+                                          {"env", env},
+                                          {"files", files}})
+                    .toJson(QJsonDocument::Compact);
+    connect(socket, &QTcpSocket::bytesWritten, QCoreApplication::instance(), &QCoreApplication::quit);
     return {{"qt", qVersion()}};
 }
 

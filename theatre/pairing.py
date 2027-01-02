@@ -131,11 +131,12 @@ def paired_host():
     return None
 
 
-def proof(token, nonce, url, session):
-    message = "\n".join((nonce, url, session)).encode()
+def proof(token, nonce, url, session, app):
+    message = "\n".join((nonce, url, session, app)).encode()
     return hmac.new(bytes.fromhex(token), message, "sha256").hexdigest()
 
 
-def open_app(host, url, session):
+def open_app(host, url, session, app):
+    """app: the JSON text that describes the project to the host."""
     nonce = host.ask(challenge=True)["nonce"]
-    host.ask(open=url, session=session, proof=proof(host.token, nonce, url, session))
+    host.ask(open=url, session=session, app=app, proof=proof(host.token, nonce, url, session, app))

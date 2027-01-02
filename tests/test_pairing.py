@@ -25,6 +25,18 @@ Item {
     Component.onCompleted: console.log("shows", label.text)
 }
 """
+NATIVE = """name = "tool"
+[modules]
+Tool = "ui"
+[files]
+"connection.json" = "connection"
+[tablet]
+command = "true"
+binary = "built"
+args = ["--flag"]
+[tablet.env]
+MODE = "dev"
+"""
 
 
 @unittest.skipUnless(HOST.is_file(), "build the project first")
@@ -80,10 +92,10 @@ class PairingTest(unittest.TestCase):
         host = pairing.paired_host()
         self.addCleanup(host.close)
         url = "http://127.0.0.1:9/"
-        proof = pairing.proof(host.token, host.ask(challenge=True)["nonce"], url, "")
+        proof = pairing.proof(host.token, host.ask(challenge=True)["nonce"], url, "", "")
         for address in "http://127.0.0.2:9/", url:
             with self.assertRaisesRegex(SystemExit, "not paired"):
-                host.ask(open=address, session="", proof=proof)
+                host.ask(open=address, session="", app="", proof=proof)
 
     def test_answers_a_browse_with_its_address_and_whether_it_is_busy(self):
         self.pair(CODE)
@@ -93,7 +105,7 @@ class PairingTest(unittest.TestCase):
         self.assertRegex(found["name"], rf"^.+-{found['id'][:4]}$")
         host = pairing.paired_host()
         self.addCleanup(host.close)
-        pairing.open_app(host, "http://127.0.0.1:9/", "")
+        pairing.open_app(host, "http://127.0.0.1:9/", "", "")
         self.assertTrue(discovery.browse(0.3)[0]["busy"])
 
     def dev(self, *options):
@@ -147,14 +159,68 @@ class PairingTest(unittest.TestCase):
         events = max((self.root / "mac/sessions/notes").iterdir()) / "events.jsonl"
         self.assertIn("reload", [json.loads(line)["type"] for line in events.read_text().splitlines()])
 
+    def native(self, script):
+        """A project with its own binary, here a shell script, installed on the tablet."""
+        project = self.root / "tool"
+        (project / "ui").mkdir(parents=True)
+        (project / "theatre.toml").write_text(NATIVE)
+        (project / "connection").write_text("secret")
+        (project / "built").write_text(script)
+        installed = self.root / "theatre/apps/tool/tool"
+        installed.parent.mkdir(parents=True)
+        installed.write_text(script)
+        installed.chmod(0o700)
+        return project, installed
+
+    def dev_tool(self, project):
+        with contextlib.redirect_stderr(io.StringIO()):
+            cli.main(["dev", "--project", str(project), "--port", "0", "--viewer-port", "0"])
+
+    def test_dev_runs_an_installed_app_with_its_files_and_returns_to_the_launcher(self):
+        self.pair(CODE)
+        project, installed = self.native('#!/bin/sh\necho "$@" $MODE $THEATRE_SERVER $(cat connection.json) > ran\n')
+        for _ in range(2):
+            self.dev_tool(project)
+            self.assertRegex(installed.with_name("ran").read_text(), r"^--flag dev http://127\.0\.0\.1:\d+/ secret$")
+            self.assertFalse(installed.with_name("connection.json").exists())
+            installed.with_name("ran").unlink()
+            deadline = time.monotonic() + 10
+            while not discovery.browse(0.05):
+                self.assertLess(time.monotonic(), deadline)
+
+    def test_refuses_an_app_that_is_missing_or_not_this_computers_build(self):
+        self.pair(CODE)
+        project, installed = self.native("#!/bin/sh\n")
+        installed.write_text("#!/bin/sh\n# older\n")
+        with self.assertRaisesRegex(SystemExit, "tool on the tablet is not this computer's build; run: theatre deploy"):
+            self.dev_tool(project)
+        installed.unlink()
+        with self.assertRaisesRegex(SystemExit, "tool is not installed on the tablet; run: theatre deploy"):
+            self.dev_tool(project)
+
+    def test_an_installed_app_stops_when_the_computer_goes_away(self):
+        self.pair(CODE)
+        script = "#!/bin/sh\ntrap 'echo stopped > stopped; exit' TERM\necho up > up\nsleep 30 &\nwait\n"
+        project, installed = self.native(script)
+        host = pairing.paired_host()
+        pairing.open_app(host, "http://127.0.0.1:9/", "", json.dumps({"name": "tool", "native": True}))
+        deadline = time.monotonic() + 10
+        while not installed.with_name("up").exists():
+            self.assertLess(time.monotonic(), deadline)
+            self.assertFalse(host.closed(wait=0.05))
+        host.close()
+        while not installed.with_name("stopped").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+
     def test_the_app_closes_when_the_computer_goes_away(self):
         self.pair(CODE)
         for _ in range(2):
             host = pairing.paired_host()
-            pairing.open_app(host, "http://127.0.0.1:9/", "")
+            pairing.open_app(host, "http://127.0.0.1:9/", "", "")
             other = pairing.paired_host()
             with contextlib.closing(other), self.assertRaisesRegex(SystemExit, "another app is open"):
-                pairing.open_app(other, "http://127.0.0.1:9/", "")
+                pairing.open_app(other, "http://127.0.0.1:9/", "", "")
             host.close()
             time.sleep(0.3)
 
