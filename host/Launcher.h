@@ -13,16 +13,22 @@
 class Launcher : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString code READ code NOTIFY codeChanged)
-    Q_PROPERTY(QStringList addresses READ addresses CONSTANT)
+    Q_PROPERTY(QStringList addresses READ addresses NOTIFY addressesChanged)
+    Q_PROPERTY(bool wifi READ wifi WRITE setWifi NOTIFY addressesChanged)
     Q_PROPERTY(bool open READ isOpen NOTIFY openChanged)
 public:
-    // code: the first pairing code, random when empty
+    static constexpr quint16 port = 8432;
+    // address: where to listen while Wi-Fi is off. code: the first pairing code, random when empty
     Launcher(Display &display, const QHostAddress &address, const QString &code);
     ~Launcher() override;
     QString code() const { return m_code; }
     QStringList addresses() const { return m_addresses; }
     bool isOpen() const { return bool(m_app); }
+    QString id() const;
+    bool wifi() const { return m_wifi; }
+    void setWifi(bool wifi);
 signals:
+    void addressesChanged();
     void codeChanged();
     void openChanged();
 private:
@@ -33,7 +39,10 @@ private:
     void start(QTcpSocket *socket, const QUrl &server, const QString &session);
     void close();
     void renewCode();
+    void listen();
     Display &m_display;
+    const QHostAddress m_address;
+    bool m_wifi;
     QTcpServer m_tcp;
     QStringList m_addresses;
     QString m_code;

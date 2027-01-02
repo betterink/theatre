@@ -21,12 +21,29 @@ Window {
                 + "\n\nand enter this code. Once paired, theatre dev opens your app here."
         }
         Text { text: window.launcher.code; font.pixelSize: 120; font.letterSpacing: 12 }
-        Rectangle {
-            width: 320
-            height: 96
-            border.width: 3
-            Text { anchors.centerIn: parent; text: "Close"; font.pixelSize: 36 }
-            TapHandler { onTapped: Qt.quit() }
+        Row {
+            spacing: 32
+            Rectangle {
+                width: 320
+                height: 96
+                border.width: 3
+                Text { anchors.centerIn: parent; text: "Close"; font.pixelSize: 36 }
+                TapHandler { onTapped: Qt.quit() }
+            }
+            Rectangle {
+                width: 320
+                height: 96
+                border.width: 3
+                Text { anchors.centerIn: parent; text: window.launcher.wifi ? "Wi-Fi: on" : "Wi-Fi: off"; font.pixelSize: 36 }
+                TapHandler { onTapped: window.launcher.wifi = !window.launcher.wifi }
+            }
+        }
+        Text {
+            width: parent.width
+            wrapMode: Text.Wrap
+            font.pixelSize: 28
+            visible: window.launcher.wifi
+            text: "Anyone on this Wi-Fi network can read the traffic. Use a network you trust."
         }
     }
 }

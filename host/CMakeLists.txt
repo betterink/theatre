@@ -9,7 +9,7 @@ foreach(module ink interaction)
     add_subdirectory(${knowledge_SOURCE_DIR}/client/tablet/toolkit/${module} ${knowledge_BINARY_DIR}/${module})
 endforeach()
 qt_policy(SET QTP0001 NEW)
-add_executable(theatre-host main.cpp Display.cpp Display.h Launcher.cpp Launcher.h)
+add_executable(theatre-host main.cpp Beacon.cpp Beacon.h Display.cpp Display.h Launcher.cpp Launcher.h)
 qt_add_qml_module(theatre-host
     URI Theatre.Host
     OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/qml/Theatre/Host

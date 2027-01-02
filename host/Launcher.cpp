@@ -12,7 +12,6 @@
 
 namespace {
 constexpr int protocol = 2;
-constexpr quint16 port = 8432;
 constexpr int attempts = 5;
 constexpr qsizetype longestRequest = 4096;
 constexpr std::chrono::seconds silence(15);
@@ -30,12 +29,6 @@ QString randomHex(qsizetype bytes) {
     QByteArray random(bytes, Qt::Uninitialized);
     QRandomGenerator::system()->generate(random.begin(), random.end());
     return QString::fromLatin1(random.toHex());
-}
-
-QString hostId() {
-    QSettings settings(QDir::homePath() + "/.theatre-host.ini", QSettings::IniFormat);
-    if (!settings.contains("id")) settings.setValue("id", randomHex(8));
-    return settings.value("id").toString();
 }
 
 bool proves(const QString &proof, const QByteArray &message) {
@@ -58,7 +51,10 @@ struct Launcher::App {
     }
 };
 
-Launcher::Launcher(Display &display, const QHostAddress &address, const QString &code) : m_display(display) {
+Launcher::Launcher(Display &display, const QHostAddress &address, const QString &code)
+    : m_display(display), m_address(address) {
+    const QSettings settings(QDir::homePath() + "/.theatre-host.ini", QSettings::IniFormat);
+    m_wifi = address == QHostAddress::AnyIPv4 || settings.value("wifi").toBool();
     if (code.isEmpty()) renewCode();
     else m_code = code;
     m_silence.setSingleShot(true);
@@ -68,18 +64,36 @@ Launcher::Launcher(Display &display, const QHostAddress &address, const QString 
         while (QTcpSocket *socket = m_tcp.nextPendingConnection())
             accept(socket);
     });
-    if (!m_tcp.listen(address, port)) {
-        m_addresses << m_tcp.errorString();
-        return;
-    }
-    const QList<QHostAddress> all =
-        address == QHostAddress::AnyIPv4 ? QNetworkInterface::allAddresses() : QList<QHostAddress>{address};
-    for (const QHostAddress &each : all)
-        if (each.protocol() == QAbstractSocket::IPv4Protocol && (all.size() == 1 || !each.isLoopback()))
-            m_addresses << each.toString();
+    listen();
 }
 
 Launcher::~Launcher() = default;
+
+void Launcher::listen() {
+    m_tcp.close();
+    m_addresses.clear();
+    const QList<QHostAddress> all = m_wifi ? QNetworkInterface::allAddresses() : QList<QHostAddress>{m_address};
+    if (!m_tcp.listen(m_wifi ? QHostAddress(QHostAddress::AnyIPv4) : m_address, port))
+        m_addresses << m_tcp.errorString();
+    else
+        for (const QHostAddress &each : all)
+            if (each.protocol() == QAbstractSocket::IPv4Protocol && (all.size() == 1 || !each.isLoopback()))
+                m_addresses << each.toString();
+    emit addressesChanged();
+}
+
+void Launcher::setWifi(bool wifi) {
+    if (wifi == m_wifi || m_address == QHostAddress::AnyIPv4) return;
+    m_wifi = wifi;
+    QSettings(QDir::homePath() + "/.theatre-host.ini", QSettings::IniFormat).setValue("wifi", wifi);
+    listen();
+}
+
+QString Launcher::id() const {
+    QSettings settings(QDir::homePath() + "/.theatre-host.ini", QSettings::IniFormat);
+    if (!settings.contains("id")) settings.setValue("id", randomHex(8));
+    return settings.value("id").toString();
+}
 
 void Launcher::renewCode() {
     m_attempts = 0;
@@ -133,7 +147,7 @@ QJsonObject Launcher::pair(const QString &code) {
     renewCode();
     const QString token = randomHex(32);
     addPairedToken(token);
-    return {{"token", token}, {"id", hostId()}};
+    return {{"token", token}, {"id", id()}};
 }
 
 void Launcher::start(QTcpSocket *socket, const QUrl &server, const QString &session) {

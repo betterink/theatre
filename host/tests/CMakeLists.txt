@@ -4,3 +4,8 @@ target_include_directories(display-test PRIVATE .. ${knowledge_SOURCE_DIR}/clien
 target_link_libraries(display-test PRIVATE rm::display Qt6::Quick)
 add_test(NAME display COMMAND display-test)
 set_tests_properties(display PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_executable(launcher-test launcher_test.cpp ../Display.cpp ../Display.h ../Launcher.cpp ../Launcher.h)
+target_include_directories(launcher-test PRIVATE ..)
+target_link_libraries(launcher-test PRIVATE rm::display rm::theatre Qt6::Network Qt6::Quick)
+add_test(NAME launcher COMMAND launcher-test)
+set_tests_properties(launcher PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

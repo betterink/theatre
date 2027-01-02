@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from theatre import cli, pairing, session, tablet
+from theatre import cli, discovery, pairing, session, tablet
 
 HOST = ROOT / "build/host/theatre-host"
 CODE = "123456"
@@ -39,6 +40,10 @@ class PairingTest(unittest.TestCase):
         self.label("first")
         env = {"HOME": str(self.root), "THEATRE_LISTEN": "127.0.0.1", "QT_QPA_PLATFORM": "offscreen"}
         env |= {"QT_FORCE_STDERR_LOGGING": "1", "THEATRE_TEST_CODE": CODE}
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
+            free.bind(("127.0.0.1", 0))
+            self.mdns = "127.0.0.1", free.getsockname()[1]
+        env |= {"THEATRE_MDNS_PORT": str(self.mdns[1])}
         self.host = subprocess.Popen([HOST], env=os.environ | env, stderr=subprocess.PIPE, text=True)
         self.addCleanup(self.host.stderr.close)
         self.addCleanup(self.host.wait)
@@ -85,6 +90,17 @@ class PairingTest(unittest.TestCase):
         for address in "http://127.0.0.2:9/", url:
             with self.assertRaisesRegex(SystemExit, "not paired"):
                 host.ask(open=address, session="", proof=proof)
+
+    def test_answers_a_browse_with_its_address_and_whether_it_is_busy(self):
+        self.pair(CODE)
+        [found] = discovery.browse(0.3, self.mdns)
+        self.assertEqual(found | {"name": ""}, {"id": found["id"], "name": "", "address": "127.0.0.1:8432", "busy": False})
+        self.assertEqual(list(tablet.settings()["tablets"]), [found["id"]])
+        self.assertRegex(found["name"], rf"^.+-{found['id'][:4]}$")
+        host = pairing.paired_host()
+        self.addCleanup(host.close)
+        pairing.open_app(host, "http://127.0.0.1:9/", "")
+        self.assertTrue(discovery.browse(0.3, self.mdns)[0]["busy"])
 
     def test_dev_opens_reloads_and_ends_with_the_app(self):
         self.pair(CODE)
